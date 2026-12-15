@@ -2,3 +2,6 @@ __pycache__/
 # 照着模板自己造出来的成品
 /templates/*/*.bin
 /templates/*/*.hex0
+/templates/*/*.s
+/templates/*/*.tmp
+/templates/*/run.sh
