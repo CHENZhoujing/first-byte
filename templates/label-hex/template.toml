@@ -1,0 +1,16 @@
+id = "label-hex"
+name = "标签汇编"
+layer = 1
+status = "works"
+
+need = "手写机器码时，不用再自己计算跳转距离"
+
+depends = ["seed-loader"]
+
+trusts = ["QEMU 的 virt 机器，以及运行它的电脑"]
+
+test = "python3 tests/run.py"
+
+[[variant]]
+id = "rv64-qemu-virt"
+when = { arch = "rv64", platform = "qemu-virt" }

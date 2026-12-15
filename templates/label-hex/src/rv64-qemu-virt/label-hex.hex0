@@ -1,0 +1,325 @@
+# 标签汇编，变体 rv64-qemu-virt
+#
+# 读入带标签的十六进制文本，算好跳转距离，输出种子加载器能读的十六进制文本。
+# 规格见 ../../README.md，每行的格式见 ../../../seed-loader/src/rv64-qemu-virt/seed.hex0。
+#
+# 做法：先把输入全部读进内存，然后从头到尾扫描两遍。
+# 第一遍记下每个标签的位置，第二遍填写跳转距离。
+#
+# 内存（从本程序开头算起）：
+#   1 MiB   标签表，每项 24 字节：名字的地址、长度、标签的位置
+#   16 MiB  成品
+#   32 MiB  输入
+#
+# 寄存器分工：
+#   s0  串口地址            s5  标签表的末尾
+#   s1  正在读的位置        s6  0 是第一遍，1 是第二遍
+#   s2  成品的开头          s7  行号
+#   s3  成品写到哪里        s8  已经读到的高位数字；-1 表示还没有
+#   s4  标签表的开头        s9  输入的开头
+
+# [000] start：准备
+37 04 00 10  # 000  lui     s0, 0x10000        s0 = 0x10000000，串口
+17 0a 10 00  # 004  auipc   s4, 0x100          s4 = 当前地址 + 1 MiB
+13 0a ca ff  # 008  addi    s4, s4, -4         s4 = 程序开头 + 1 MiB
+b7 02 f0 00  # 00c  lui     t0, 0xf00          15 MiB
+33 09 5a 00  # 010  add     s2, s4, t0         s2 = 程序开头 + 16 MiB
+b7 02 00 01  # 014  lui     t0, 0x1000         16 MiB
+b3 0c 59 00  # 018  add     s9, s2, t0         s9 = 程序开头 + 32 MiB
+93 0a 0a 00  # 01c  addi    s5, s4, 0          标签表是空的
+13 0b 00 00  # 020  addi    s6, zero, 0        第一遍
+93 84 0c 00  # 024  addi    s1, s9, 0          从输入的开头开始存
+
+# [028] read：把输入全部读进内存，包括最后的 EOT
+83 42 54 00  # 028  lbu     t0, 5(s0)          读串口状态
+93 f2 12 00  # 02c  andi    t0, t0, 0x01       有数据吗
+e3 8c 02 fe  # 030  beq     t0, zero, 0x028    没有就继续等 → read
+83 42 04 00  # 034  lbu     t0, 0(s0)          取出字符
+23 80 54 00  # 038  sb      t0, 0(s1)          存起来
+93 84 14 00  # 03c  addi    s1, s1, 1          下一个位置
+13 03 40 00  # 040  addi    t1, zero, 0x04     EOT
+e3 92 62 fe  # 044  bne     t0, t1, 0x028      还没结束 → read
+
+# [048] pass：开始扫描一遍
+93 84 0c 00  # 048  addi    s1, s9, 0          回到输入的开头
+93 09 09 00  # 04c  addi    s3, s2, 0          回到成品的开头
+93 0b 10 00  # 050  addi    s7, zero, 1        第 1 行
+13 0c f0 ff  # 054  addi    s8, zero, -1       还没有高位数字
+
+# [058] next：取一个字符，判断它是什么
+03 c5 04 00  # 058  lbu     a0, 0(s1)          a0 = 字符
+93 84 14 00  # 05c  addi    s1, s1, 1          前进
+13 03 40 00  # 060  addi    t1, zero, 0x04     EOT
+63 00 65 22  # 064  beq     a0, t1, 0x284      这一遍结束 → end
+13 03 a0 00  # 068  addi    t1, zero, 0x0a     LF
+63 08 65 06  # 06c  beq     a0, t1, 0x0dc      换行 → newline
+13 33 15 02  # 070  sltiu   t1, a0, 0x21       空格和控制字符？
+e3 12 03 fe  # 074  bne     t1, zero, 0x058    忽略 → next
+13 03 30 02  # 078  addi    t1, zero, 0x23     '#'
+63 04 65 06  # 07c  beq     a0, t1, 0x0e4      注释 → comment
+13 03 b0 03  # 080  addi    t1, zero, 0x3b     ';'
+63 00 65 06  # 084  beq     a0, t1, 0x0e4      注释 → comment
+13 03 a0 03  # 088  addi    t1, zero, 0x3a     ':'
+63 0e 65 06  # 08c  beq     a0, t1, 0x108      定义标签 → define
+13 03 e0 07  # 090  addi    t1, zero, 0x7e     '~'
+63 0c 65 08  # 094  beq     a0, t1, 0x12c      使用标签 → refer
+13 03 05 fd  # 098  addi    t1, a0, -0x30      减去 '0'
+93 33 a3 00  # 09c  sltiu   t2, t1, 10         是 0 到 9？
+63 9c 03 00  # 0a0  bne     t2, zero, 0x0b8    是，t1 就是数值 → digit
+13 63 05 02  # 0a4  ori     t1, a0, 0x20       大写变小写
+13 03 f3 f9  # 0a8  addi    t1, t1, -0x61      减去 'a'
+93 33 63 00  # 0ac  sltiu   t2, t1, 6          是 a 到 f？
+63 8c 03 28  # 0b0  beq     t2, zero, 0x348    都不是，出错 → error
+13 03 a3 00  # 0b4  addi    t1, t1, 10         a 代表 10
+
+# [0b8] digit：t1 是 0 到 15 的数值
+63 4e 0c 00  # 0b8  blt     s8, zero, 0x0d4    还没有高位，这就是高位 → high
+13 1c 4c 00  # 0bc  slli    s8, s8, 4          高位左移 4 位
+33 63 83 01  # 0c0  or      t1, t1, s8         拼成一个字节
+23 80 69 00  # 0c4  sb      t1, 0(s3)          写进成品
+93 89 19 00  # 0c8  addi    s3, s3, 1          前进
+13 0c f0 ff  # 0cc  addi    s8, zero, -1       清空高位
+6f f0 9f f8  # 0d0  jal     zero, 0x058        继续 → next
+
+# [0d4] high：记下高位
+13 0c 03 00  # 0d4  addi    s8, t1, 0          存进 s8
+6f f0 1f f8  # 0d8  jal     zero, 0x058        继续 → next
+
+# [0dc] newline：换行
+93 8b 1b 00  # 0dc  addi    s7, s7, 1          行号加 1
+6f f0 9f f7  # 0e0  jal     zero, 0x058        继续 → next
+
+# [0e4] comment：跳过注释，停在换行或 EOT 上
+03 c5 04 00  # 0e4  lbu     a0, 0(s1)          看一个字符，先不前进
+13 03 40 00  # 0e8  addi    t1, zero, 0x04     EOT
+e3 06 65 f6  # 0ec  beq     a0, t1, 0x058      交给 next 处理 → next
+13 03 a0 00  # 0f0  addi    t1, zero, 0x0a     LF
+e3 02 65 f6  # 0f4  beq     a0, t1, 0x058      交给 next 处理 → next
+13 03 d0 00  # 0f8  addi    t1, zero, 0x0d     CR
+e3 0e 65 f4  # 0fc  beq     a0, t1, 0x058      交给 next 处理 → next
+93 84 14 00  # 100  addi    s1, s1, 1          前进
+6f f0 1f fe  # 104  jal     zero, 0x0e4        还在注释里 → comment
+
+# [108] define：':名字'，名字代表当前位置
+63 50 0c 24  # 108  bge     s8, zero, 0x348    夹在半个字节中间，出错 → error
+ef 00 80 18  # 10c  jal     ra, 0x294          读名字并查表 → name
+e3 14 0b f4  # 110  bne     s6, zero, 0x058    第二遍不用再记 → next
+63 9a 06 22  # 114  bne     a3, zero, 0x348    重复定义，出错 → error
+23 b0 ba 00  # 118  sd      a1, 0(s5)          名字的地址
+23 b4 ca 00  # 11c  sd      a2, 8(s5)          名字的长度
+23 b8 3a 01  # 120  sd      s3, 16(s5)         当前位置
+93 8a 8a 01  # 124  addi    s5, s5, 24         标签表多了一项
+6f f0 1f f3  # 128  jal     zero, 0x058        继续 → next
+
+# [12c] refer：'~名字'，让前一条指令指向这个标签
+63 5e 0c 20  # 12c  bge     s8, zero, 0x348    夹在半个字节中间，出错 → error
+ef 00 40 16  # 130  jal     ra, 0x294          读名字并查表 → name
+e3 02 0b f2  # 134  beq     s6, zero, 0x058    第一遍还不知道位置，跳过 → next
+63 88 06 20  # 138  beq     a3, zero, 0x348    没有这个标签，出错 → error
+83 b6 06 01  # 13c  ld      a3, 16(a3)         a3 = 标签的位置
+93 82 c9 ff  # 140  addi    t0, s3, -4         t0 = 前一条指令
+63 e2 22 21  # 144  bltu    t0, s2, 0x348      前面没有指令，出错 → error
+13 f3 32 00  # 148  andi    t1, t0, 3          指令对齐了吗
+63 1e 03 1e  # 14c  bne     t1, zero, 0x348    没有，出错 → error
+03 e5 02 00  # 150  lwu     a0, 0(t0)          a0 = 指令
+b3 85 56 40  # 154  sub     a1, a3, t0         a1 = 距离
+13 73 f5 07  # 158  andi    t1, a0, 0x7f       t1 = opcode
+93 03 30 06  # 15c  addi    t2, zero, 0x63     条件跳转
+63 08 73 02  # 160  beq     t1, t2, 0x190      B 格式 → branch
+93 03 f0 06  # 164  addi    t2, zero, 0x6f     jal
+63 00 73 08  # 168  beq     t1, t2, 0x1e8      J 格式 → jump
+93 03 70 01  # 16c  addi    t2, zero, 0x17     auipc
+63 06 73 0c  # 170  beq     t1, t2, 0x23c      U 格式 → upper
+93 03 30 01  # 174  addi    t2, zero, 0x13     addi
+63 00 73 0e  # 178  beq     t1, t2, 0x258      I 格式 → lower
+93 03 30 00  # 17c  addi    t2, zero, 0x03     读内存
+63 0c 73 0c  # 180  beq     t1, t2, 0x258      I 格式 → lower
+93 03 70 06  # 184  addi    t2, zero, 0x67     jalr
+63 08 73 0c  # 188  beq     t1, t2, 0x258      I 格式 → lower
+6f 00 c0 1b  # 18c  jal     zero, 0x348        别的指令不能用标签 → error
+
+# [190] branch：B 格式：距离要在 ±4 KiB 以内
+13 f3 35 00  # 190  andi    t1, a1, 3          目标对齐了吗
+63 1a 03 1a  # 194  bne     t1, zero, 0x348    没有，出错 → error
+b7 13 00 00  # 198  lui     t2, 0x1            4096
+33 83 75 00  # 19c  add     t1, a1, t2         距离 + 4096
+93 93 13 00  # 1a0  slli    t2, t2, 1          8192
+63 72 73 1a  # 1a4  bgeu    t1, t2, 0x348      太远，出错 → error
+13 d3 c5 00  # 1a8  srli    t1, a1, 12         距离的第 12 位
+13 13 f3 01  # 1ac  slli    t1, t1, 31         放到第 31 位
+33 65 65 00  # 1b0  or      a0, a0, t1         填进指令
+13 d3 55 00  # 1b4  srli    t1, a1, 5          第 5 到 10 位
+13 73 f3 03  # 1b8  andi    t1, t1, 0x3f       取 6 位
+13 13 93 01  # 1bc  slli    t1, t1, 25         放到第 25 位
+33 65 65 00  # 1c0  or      a0, a0, t1         填进指令
+13 d3 15 00  # 1c4  srli    t1, a1, 1          第 1 到 4 位
+13 73 f3 00  # 1c8  andi    t1, t1, 0x0f       取 4 位
+13 13 83 00  # 1cc  slli    t1, t1, 8          放到第 8 位
+33 65 65 00  # 1d0  or      a0, a0, t1         填进指令
+13 d3 b5 00  # 1d4  srli    t1, a1, 11         第 11 位
+13 73 13 00  # 1d8  andi    t1, t1, 1          取 1 位
+13 13 73 00  # 1dc  slli    t1, t1, 7          放到第 7 位
+33 65 65 00  # 1e0  or      a0, a0, t1         填进指令
+6f 00 80 09  # 1e4  jal     zero, 0x27c        写回去 → store
+
+# [1e8] jump：J 格式：距离要在 ±1 MiB 以内
+13 f3 35 00  # 1e8  andi    t1, a1, 3          目标对齐了吗
+63 1e 03 14  # 1ec  bne     t1, zero, 0x348    没有，出错 → error
+b7 03 10 00  # 1f0  lui     t2, 0x100          1 MiB
+33 83 75 00  # 1f4  add     t1, a1, t2         距离 + 1 MiB
+93 93 13 00  # 1f8  slli    t2, t2, 1          2 MiB
+63 76 73 14  # 1fc  bgeu    t1, t2, 0x348      太远，出错 → error
+13 d3 45 01  # 200  srli    t1, a1, 20         距离的第 20 位
+13 13 f3 01  # 204  slli    t1, t1, 31         放到第 31 位
+33 65 65 00  # 208  or      a0, a0, t1         填进指令
+13 d3 15 00  # 20c  srli    t1, a1, 1          第 1 到 10 位
+13 73 f3 3f  # 210  andi    t1, t1, 0x3ff      取 10 位
+13 13 53 01  # 214  slli    t1, t1, 21         放到第 21 位
+33 65 65 00  # 218  or      a0, a0, t1         填进指令
+13 d3 b5 00  # 21c  srli    t1, a1, 11         第 11 位
+13 73 13 00  # 220  andi    t1, t1, 1          取 1 位
+13 13 43 01  # 224  slli    t1, t1, 20         放到第 20 位
+33 65 65 00  # 228  or      a0, a0, t1         填进指令
+b7 f3 0f 00  # 22c  lui     t2, 0xff           第 12 到 19 位的掩码
+33 f3 75 00  # 230  and     t1, a1, t2         这 8 位的位置不变
+33 65 65 00  # 234  or      a0, a0, t1         填进指令
+6f 00 40 04  # 238  jal     zero, 0x27c        写回去 → store
+
+# [23c] upper：U 格式：距离的高 20 位，四舍五入
+b7 13 00 00  # 23c  lui     t2, 0x1            4096
+93 d3 13 00  # 240  srli    t2, t2, 1          2048
+33 83 75 00  # 244  add     t1, a1, t2         低 12 位是有符号数，先补上一半
+13 53 c3 00  # 248  srli    t1, t1, 12         去掉低 12 位
+13 13 c3 00  # 24c  slli    t1, t1, 12         放回原位
+33 65 65 00  # 250  or      a0, a0, t1         填进指令
+6f 00 80 02  # 254  jal     zero, 0x27c        写回去 → store
+
+# [258] lower：I 格式：距离的低 12 位，从前面的 auipc 算起
+13 83 c2 ff  # 258  addi    t1, t0, -4         再往前一条
+63 66 23 0f  # 25c  bltu    t1, s2, 0x348      前面没有指令，出错 → error
+03 43 03 00  # 260  lbu     t1, 0(t1)          最低的字节里有 opcode
+13 73 f3 07  # 264  andi    t1, t1, 0x7f       取出 opcode
+93 03 70 01  # 268  addi    t2, zero, 0x17     auipc
+63 1e 73 0c  # 26c  bne     t1, t2, 0x348      前面不是 auipc，出错 → error
+93 85 45 00  # 270  addi    a1, a1, 4          距离改成从 auipc 算起
+13 93 45 01  # 274  slli    t1, a1, 20         低 12 位放到第 20 位
+33 65 65 00  # 278  or      a0, a0, t1         填进指令
+
+# [27c] store：把填好的指令写回去
+23 a0 a2 00  # 27c  sw      a0, 0(t0)          只写低 32 位
+6f f0 9f dd  # 280  jal     zero, 0x058        继续 → next
+
+# [284] end：一遍扫描结束
+63 52 0c 0c  # 284  bge     s8, zero, 0x348    多出半个字节，出错 → error
+63 16 0b 06  # 288  bne     s6, zero, 0x2f4    第二遍也完成了 → dump
+13 0b 10 00  # 28c  addi    s6, zero, 1        接着做第二遍
+6f f0 9f db  # 290  jal     zero, 0x048        从头开始 → pass
+
+# [294] name：读名字，并在标签表里查找。a1 = 地址，a2 = 长度，a3 = 找到的项或 0
+93 85 04 00  # 294  addi    a1, s1, 0          名字从这里开始
+
+# [298] name.1：名字到空白为止
+03 c3 04 00  # 298  lbu     t1, 0(s1)          看一个字符
+13 33 13 02  # 29c  sltiu   t1, t1, 0x21       空白、换行或 EOT？
+63 16 03 00  # 2a0  bne     t1, zero, 0x2ac    名字结束 → name.2
+93 84 14 00  # 2a4  addi    s1, s1, 1          前进
+6f f0 1f ff  # 2a8  jal     zero, 0x298        继续 → name.1
+
+# [2ac] name.2：开始查表
+33 86 b4 40  # 2ac  sub     a2, s1, a1         长度
+63 0c 06 08  # 2b0  beq     a2, zero, 0x348    没有名字，出错 → error
+93 06 0a 00  # 2b4  addi    a3, s4, 0          从第一项开始
+
+# [2b8] name.3：比较一项
+63 8a 56 03  # 2b8  beq     a3, s5, 0x2ec      查完了，没有 → name.6
+03 b3 86 00  # 2bc  ld      t1, 8(a3)          这一项的长度
+63 12 c3 02  # 2c0  bne     t1, a2, 0x2e4      长度不同，看下一项 → name.5
+03 b3 06 00  # 2c4  ld      t1, 0(a3)          t1 = 这一项的名字
+93 83 05 00  # 2c8  addi    t2, a1, 0          t2 = 要找的名字
+
+# [2cc] name.4：逐个字符比较
+63 82 93 02  # 2cc  beq     t2, s1, 0x2f0      全都相同，找到了 → name.7
+03 4e 03 00  # 2d0  lbu     t3, 0(t1)          这一项的字符
+83 ce 03 00  # 2d4  lbu     t4, 0(t2)          要找的字符
+13 03 13 00  # 2d8  addi    t1, t1, 1          前进
+93 83 13 00  # 2dc  addi    t2, t2, 1          前进
+e3 06 de ff  # 2e0  beq     t3, t4, 0x2cc      相同就继续 → name.4
+
+# [2e4] name.5：下一项
+93 86 86 01  # 2e4  addi    a3, a3, 24         每项 24 字节
+6f f0 1f fd  # 2e8  jal     zero, 0x2b8        继续查 → name.3
+
+# [2ec] name.6：没找到
+93 06 00 00  # 2ec  addi    a3, zero, 0        a3 = 0
+
+# [2f0] name.7：返回
+67 80 00 00  # 2f0  jalr    zero, 0(ra)        返回
+
+# [2f4] dump：把成品输出成十六进制文本
+93 04 09 00  # 2f4  addi    s1, s2, 0          从成品的开头开始
+
+# [2f8] dump.1：输出一个字节
+63 8a 34 03  # 2f8  beq     s1, s3, 0x32c      全部输出了 → dump.2
+83 c5 04 00  # 2fc  lbu     a1, 0(s1)          取一个字节
+13 d5 45 00  # 300  srli    a0, a1, 4          高位
+ef 00 00 09  # 304  jal     ra, 0x394          输出 → puthex
+13 f5 f5 00  # 308  andi    a0, a1, 0x0f       低位
+ef 00 80 08  # 30c  jal     ra, 0x394          输出 → puthex
+93 84 14 00  # 310  addi    s1, s1, 1          前进
+33 83 24 41  # 314  sub     t1, s1, s2         已经输出了多少
+13 73 f3 01  # 318  andi    t1, t1, 31         每 32 个字节换一行
+e3 1e 03 fc  # 31c  bne     t1, zero, 0x2f8    不用换行 → dump.1
+13 05 a0 00  # 320  addi    a0, zero, 0x0a     LF
+ef 00 00 08  # 324  jal     ra, 0x3a4          换行 → putc
+6f f0 1f fd  # 328  jal     zero, 0x2f8        继续 → dump.1
+
+# [32c] dump.2：结束
+13 05 a0 00  # 32c  addi    a0, zero, 0x0a     LF
+ef 00 40 07  # 330  jal     ra, 0x3a4          换行 → putc
+b7 55 00 00  # 334  lui     a1, 0x5            0x5000
+93 85 55 55  # 338  addi    a1, a1, 0x555      0x5555，正常关机
+
+# [33c] off：关机，a1 是关机代码
+b7 02 10 00  # 33c  lui     t0, 0x100          t0 = 0x100000，QEMU 的测试设备
+23 a0 b2 00  # 340  sw      a1, 0(t0)          写进去，QEMU 退出
+
+# [344] halt：没有关机设备时停在这里
+6f 00 00 00  # 344  jal     zero, 0x344        原地循环 → halt
+
+# [348] error：输出 '?' 和行号，然后以失败状态关机
+13 05 f0 03  # 348  addi    a0, zero, 0x3f     '?'
+ef 00 80 05  # 34c  jal     ra, 0x3a4          输出 → putc
+13 0e 0a 00  # 350  addi    t3, s4, 0          数字从后往前写，借用标签表前面的空地
+
+# [354] error.1：取出最低的一位数字
+13 03 a0 00  # 354  addi    t1, zero, 10       十进制
+b3 f3 6b 02  # 358  remu    t2, s7, t1         最低位
+b3 db 6b 02  # 35c  divu    s7, s7, t1         剩下的
+93 83 03 03  # 360  addi    t2, t2, 0x30       加上 '0'
+13 0e fe ff  # 364  addi    t3, t3, -1         往前一格
+23 00 7e 00  # 368  sb      t2, 0(t3)          写下来
+e3 94 0b fe  # 36c  bne     s7, zero, 0x354    还有就继续 → error.1
+
+# [370] error.2：从前往后输出
+03 45 0e 00  # 370  lbu     a0, 0(t3)          取一个数字
+ef 00 00 03  # 374  jal     ra, 0x3a4          输出 → putc
+13 0e 1e 00  # 378  addi    t3, t3, 1          前进
+e3 1a 4e ff  # 37c  bne     t3, s4, 0x370      还有就继续 → error.2
+13 05 a0 00  # 380  addi    a0, zero, 0x0a     LF
+ef 00 00 02  # 384  jal     ra, 0x3a4          换行 → putc
+b7 35 01 00  # 388  lui     a1, 0x13           0x13000
+93 85 35 33  # 38c  addi    a1, a1, 0x333      0x13333，失败，退出码 1
+6f f0 df fa  # 390  jal     zero, 0x33c        关机 → off
+
+# [394] puthex：输出 a0 代表的一个十六进制数字，然后返回
+13 05 05 03  # 394  addi    a0, a0, 0x30       加上 '0'
+93 32 a5 03  # 398  sltiu   t0, a0, 0x3a       是 0 到 9？
+63 94 02 00  # 39c  bne     t0, zero, 0x3a4    是，直接输出 → putc
+13 05 75 02  # 3a0  addi    a0, a0, 0x27       变成 'a' 到 'f'
+
+# [3a4] putc：等待并输出 a0，只改动 t0
+83 42 54 00  # 3a4  lbu     t0, 5(s0)          读串口状态
+93 f2 02 02  # 3a8  andi    t0, t0, 0x20       可以发送吗
+e3 8c 02 fe  # 3ac  beq     t0, zero, 0x3a4    不行就继续等 → putc
+23 00 a4 00  # 3b0  sb      a0, 0(s0)          送出字符
+67 80 00 00  # 3b4  jalr    zero, 0(ra)        返回
