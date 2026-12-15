@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""模板检查器自己的测试：python3 tools/test_check.py"""
+"""模板检查器和路径生成的测试：python3 tools/test_check.py"""
 import pathlib
 import tempfile
 import unittest
 
 from check import check
+from plan import plan
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -74,6 +75,18 @@ class Check(unittest.TestCase):
 
     def test_this_repository(self):
         self.assertEqual(check(ROOT)[1], [])
+
+    def test_plan_order(self):
+        """依赖排在前面，只出现一次，不相关的模板不出现"""
+        self.template("goal", depends=["right", "left"])
+        self.template("left", depends=["base"])
+        self.template("right", depends=["base"])
+        self.template("base")
+        self.template("other", depends=["base"])
+        self.assertEqual(plan(check(self.root)[0], "goal"), ["base", "right", "left", "goal"])
+
+    def test_plan_this_repository(self):
+        self.assertEqual(plan(check(ROOT)[0], "mini-c"), ["seed-loader", "label-hex", "assembler", "mini-c"])
 
 
 if __name__ == "__main__":

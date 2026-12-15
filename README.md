@@ -6,7 +6,7 @@
 
 > **English:** First Byte is a library of build-it-from-zero templates for software. Each template states a need, its dependencies, a language-neutral spec, a minimal reference implementation, and acceptance tests. The goal: give it a requirement and your constraints, get back a verifiable path from hand-written bytes to a working system. Docs are in Chinese for now; issues in English are welcome.
 
-> **当前状态：已经能写汇编了。** 从 256 字节的 [种子加载器](templates/seed-loader/README.md) 出发，经过 [标签汇编](templates/label-hex/README.md)，造出了能汇编自己的 [汇编器](templates/assembler/README.md)。下一步是 [M3：小语言](ROADMAP.md#m3小语言)。
+> **当前状态：已经有自己的编程语言了。** 从 256 字节的 [种子加载器](templates/seed-loader/README.md) 出发，依次造出了 [标签汇编](templates/label-hex/README.md)、能汇编自己的 [汇编器](templates/assembler/README.md)，以及能编译自己的 [小语言](templates/mini-c/README.md)。下一步是 [M4：小内核](ROADMAP.md#m4小内核)。
 
 ## 试一下
 
@@ -34,7 +34,7 @@
 
 ## 它会怎么工作
 
-下面是设计目标，目前只有前 2 步对应的模板做好了。
+下面是设计目标，目前只有前 3 步对应的模板做好了。不看条件、只看依赖的简单版本已经能用：`python3 tools/plan.py mini-c`。
 
 你给出需求和条件：
 
