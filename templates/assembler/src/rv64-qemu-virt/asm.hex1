@@ -1,0 +1,1132 @@
+# 汇编器，变体 rv64-qemu-virt，逐条翻译成字节的版本
+#
+# 和 asm.s 是同一个程序，交给标签汇编处理。只有第一次造汇编器时需要它：
+# 有了汇编器之后，直接汇编 asm.s 就行，得到的结果完全相同。
+#
+# 每行格式：
+#   四个字节 ~跳转目标       # 对应的指令
+#
+# 带 ~ 的指令，距离部分先写成 0，由标签汇编填写。
+# 每段程序做什么，见 asm.s 里的说明。
+
+:start  # 准备
+37 04 00 10              # lui s0, 0x10000
+17 0a 00 00 ~start       # la s4, start
+13 0a 0a 00 ~start       # （同上）
+b7 02 10 00              # lui t0, 0x100
+33 0a 5a 00              # add s4, s4, t0
+13 01 0a 00              # mv sp, s4
+b7 02 f0 00              # lui t0, 0xf00
+33 09 5a 00              # add s2, s4, t0
+b7 02 00 01              # lui t0, 0x1000
+b3 0c 59 00              # add s9, s2, t0
+93 0a 0a 00              # mv s5, s4
+13 0b 00 00              # li s6, 0
+93 84 0c 00              # mv s1, s9
+
+:read  # 把输入全部读进内存，包括最后的 EOT
+83 42 54 00              # lbu t0, 5(s0)
+93 f2 12 00              # andi t0, t0, 1
+63 80 02 00 ~read        # beqz t0, read
+83 42 04 00              # lbu t0, 0(s0)
+23 80 54 00              # sb t0, 0(s1)
+93 84 14 00              # addi s1, s1, 1
+13 03 40 00              # li t1, 4
+63 90 62 00 ~read        # bne t0, t1, read
+
+:pass  # 开始扫描一遍
+93 84 0c 00              # mv s1, s9
+93 09 09 00              # mv s3, s2
+93 0b 10 00              # li s7, 1
+
+:line  # 一行的开头，或者标签后面
+63 f0 99 01 ~error       # bgeu s3, s9, error
+ef 00 00 00 ~blank       # jal ra, blank
+13 03 40 00              # li t1, 4
+63 00 65 00 ~end         # beq a0, t1, end
+13 03 a0 00              # li t1, '\n'
+63 00 65 00 ~newline     # beq a0, t1, newline
+13 03 30 02              # li t1, '#'
+63 00 65 00 ~comment     # beq a0, t1, comment
+ef 00 00 00 ~word        # jal ra, word
+13 03 a0 03              # li t1, ':'
+63 00 65 00 ~define      # beq a0, t1, define
+ef 00 00 00 ~pack        # jal ra, pack
+97 02 00 00 ~table       # la t0, table
+93 82 02 00 ~table       # （同上）
+
+:find  # 在指令表里找 a3
+03 b3 02 00              # ld t1, 0(t0)
+63 00 03 00 ~error       # beqz t1, error
+63 00 d3 00 ~found       # beq t1, a3, found
+93 82 02 01              # addi t0, t0, 16
+6f 00 00 00 ~find        # j find
+
+:found  # 找到了，按格式逐个读操作数
+13 8d 82 00              # addi s10, t0, 8
+03 ec c2 00              # lwu s8, 12(t0)
+6f 00 00 00 ~operand     # j operand
+
+:newline  # 换行
+93 84 14 00              # addi s1, s1, 1
+93 8b 1b 00              # addi s7, s7, 1
+6f 00 00 00 ~line        # j line
+
+:comment  # 跳过注释，停在换行或 EOT 上
+03 c5 04 00              # lbu a0, 0(s1)
+13 03 40 00              # li t1, 4
+63 00 65 00 ~line        # beq a0, t1, line
+13 03 a0 00              # li t1, '\n'
+63 00 65 00 ~line        # beq a0, t1, line
+93 84 14 00              # addi s1, s1, 1
+6f 00 00 00 ~comment     # j comment
+
+:define  # 名字后面有冒号，是标签
+93 84 14 00              # addi s1, s1, 1
+63 00 06 00 ~error       # beqz a2, error
+83 c2 05 00              # lbu t0, 0(a1)
+93 82 02 fd              # addi t0, t0, -48
+93 b2 a2 00              # sltiu t0, t0, 10
+63 90 02 00 ~error       # bnez t0, error
+63 10 0b 00 ~line        # bnez s6, line
+ef 00 00 00 ~lookup      # jal ra, lookup
+63 10 05 00 ~error       # bnez a0, error
+23 b0 ba 00              # sd a1, 0(s5)
+23 b4 ca 00              # sd a2, 8(s5)
+23 b8 3a 01              # sd s3, 16(s5)
+93 8a 8a 01              # addi s5, s5, 24
+6f 00 00 00 ~line        # j line
+
+:end  # 一遍扫描结束
+63 10 0b 00 ~dump        # bnez s6, dump
+13 0b 10 00              # li s6, 1
+6f 00 00 00 ~pass        # j pass
+
+:operand  # 按格式读一个操作数，填进 s8
+03 47 0d 00              # lbu a4, 0(s10)
+13 0d 1d 00              # addi s10, s10, 1
+13 03 00 02              # li t1, ' '
+63 00 67 00 ~emit        # beq a4, t1, emit
+13 03 40 06              # li t1, 'd'
+63 00 67 00 ~op.d        # beq a4, t1, op.d
+13 03 30 07              # li t1, 's'
+63 00 67 00 ~op.s        # beq a4, t1, op.s
+13 03 40 07              # li t1, 't'
+63 00 67 00 ~op.t        # beq a4, t1, op.t
+13 03 90 06              # li t1, 'i'
+63 00 67 00 ~op.i        # beq a4, t1, op.i
+13 03 d0 06              # li t1, 'm'
+63 00 67 00 ~op.m        # beq a4, t1, op.m
+13 03 e0 06              # li t1, 'n'
+63 00 67 00 ~op.n        # beq a4, t1, op.n
+13 03 20 06              # li t1, 'b'
+63 00 67 00 ~op.b        # beq a4, t1, op.b
+13 03 a0 06              # li t1, 'j'
+63 00 67 00 ~op.j        # beq a4, t1, op.j
+13 03 80 06              # li t1, 'h'
+63 00 67 00 ~op.h        # beq a4, t1, op.h
+13 03 70 07              # li t1, 'w'
+63 00 67 00 ~op.w        # beq a4, t1, op.w
+13 03 50 07              # li t1, 'u'
+63 00 67 00 ~op.u        # beq a4, t1, op.u
+13 03 30 06              # li t1, 'c'
+63 00 67 00 ~op.c        # beq a4, t1, op.c
+13 03 a0 07              # li t1, 'z'
+63 00 67 00 ~op.z        # beq a4, t1, op.z
+13 03 10 04              # li t1, 'A'
+63 00 67 00 ~do.la       # beq a4, t1, do.la
+13 03 c0 04              # li t1, 'L'
+63 00 67 00 ~do.li       # beq a4, t1, do.li
+13 03 40 04              # li t1, 'D'
+63 00 67 00 ~do.data     # beq a4, t1, do.data
+13 03 30 05              # li t1, 'S'
+63 00 67 00 ~do.ascii    # beq a4, t1, do.ascii
+13 03 a0 05              # li t1, 'Z'
+63 00 67 00 ~do.zero     # beq a4, t1, do.zero
+6f 00 00 00 ~do.balign   # j do.balign
+
+:op.d  # 目的寄存器，放在第 7 位
+ef 00 00 00 ~reg         # jal ra, reg
+13 15 75 00              # slli a0, a0, 7
+6f 00 00 00 ~fill        # j fill
+
+:op.s  # 第一个来源寄存器，放在第 15 位
+ef 00 00 00 ~reg         # jal ra, reg
+13 15 f5 00              # slli a0, a0, 15
+6f 00 00 00 ~fill        # j fill
+
+:op.t  # 第二个来源寄存器，放在第 20 位
+ef 00 00 00 ~reg         # jal ra, reg
+13 15 45 01              # slli a0, a0, 20
+6f 00 00 00 ~fill        # j fill
+
+:op.i  # 12 位有符号数，放在第 20 位
+ef 00 00 00 ~num         # jal ra, num
+ef 00 00 00 ~check12     # jal ra, check12
+13 15 45 01              # slli a0, a0, 20
+6f 00 00 00 ~fill        # j fill
+
+:op.h  # 移位的位数，0 到 63
+ef 00 00 00 ~num         # jal ra, num
+93 32 05 04              # sltiu t0, a0, 64
+63 80 02 00 ~error       # beqz t0, error
+13 15 45 01              # slli a0, a0, 20
+6f 00 00 00 ~fill        # j fill
+
+:op.w  # 32 位移位的位数，0 到 31
+ef 00 00 00 ~num         # jal ra, num
+93 32 05 02              # sltiu t0, a0, 32
+63 80 02 00 ~error       # beqz t0, error
+13 15 45 01              # slli a0, a0, 20
+6f 00 00 00 ~fill        # j fill
+
+:op.z  # CSR 指令里的小常数，0 到 31，放在第 15 位
+ef 00 00 00 ~num         # jal ra, num
+93 32 05 02              # sltiu t0, a0, 32
+63 80 02 00 ~error       # beqz t0, error
+13 15 f5 00              # slli a0, a0, 15
+6f 00 00 00 ~fill        # j fill
+
+:op.c  # CSR 编号，0 到 4095，放在第 20 位
+ef 00 00 00 ~num         # jal ra, num
+93 52 c5 00              # srli t0, a0, 12
+63 90 02 00 ~error       # bnez t0, error
+13 15 45 01              # slli a0, a0, 20
+6f 00 00 00 ~fill        # j fill
+
+:op.u  # 20 位无符号数，放在第 12 位
+ef 00 00 00 ~num         # jal ra, num
+93 52 45 01              # srli t0, a0, 20
+63 90 02 00 ~error       # bnez t0, error
+13 15 c5 00              # slli a0, a0, 12
+6f 00 00 00 ~fill        # j fill
+
+:op.m  # 读内存的地址：数字(寄存器)
+ef 00 00 00 ~mem         # jal ra, mem
+13 15 45 01              # slli a0, a0, 20
+93 95 f5 00              # slli a1, a1, 15
+33 65 b5 00              # or a0, a0, a1
+6f 00 00 00 ~fill        # j fill
+
+:op.n  # 写内存的地址：数字(寄存器)，数字分成两段
+ef 00 00 00 ~mem         # jal ra, mem
+93 95 f5 00              # slli a1, a1, 15
+93 72 f5 01              # andi t0, a0, 31
+93 92 72 00              # slli t0, t0, 7
+b3 e5 55 00              # or a1, a1, t0
+13 55 55 00              # srli a0, a0, 5
+13 15 95 01              # slli a0, a0, 25
+33 65 b5 00              # or a0, a0, a1
+6f 00 00 00 ~fill        # j fill
+
+:op.b  # 条件跳转的目标，距离要在 ±4 KiB 以内
+ef 00 00 00 ~label       # jal ra, label
+93 72 35 00              # andi t0, a0, 3
+63 90 02 00 ~error       # bnez t0, error
+37 13 00 00              # lui t1, 0x1
+b3 02 65 00              # add t0, a0, t1
+13 13 13 00              # slli t1, t1, 1
+63 f0 62 00 ~error       # bgeu t0, t1, error
+93 52 c5 00              # srli t0, a0, 12
+93 92 f2 01              # slli t0, t0, 31
+13 53 55 00              # srli t1, a0, 5
+13 73 f3 03              # andi t1, t1, 0x3f
+13 13 93 01              # slli t1, t1, 25
+b3 e2 62 00              # or t0, t0, t1
+13 53 15 00              # srli t1, a0, 1
+13 73 f3 00              # andi t1, t1, 0xf
+13 13 83 00              # slli t1, t1, 8
+b3 e2 62 00              # or t0, t0, t1
+13 53 b5 00              # srli t1, a0, 11
+13 73 13 00              # andi t1, t1, 1
+13 13 73 00              # slli t1, t1, 7
+33 e5 62 00              # or a0, t0, t1
+6f 00 00 00 ~fill        # j fill
+
+:op.j  # jal 的目标，距离要在 ±1 MiB 以内
+ef 00 00 00 ~label       # jal ra, label
+93 72 35 00              # andi t0, a0, 3
+63 90 02 00 ~error       # bnez t0, error
+37 03 10 00              # lui t1, 0x100
+b3 02 65 00              # add t0, a0, t1
+13 13 13 00              # slli t1, t1, 1
+63 f0 62 00 ~error       # bgeu t0, t1, error
+93 52 45 01              # srli t0, a0, 20
+93 92 f2 01              # slli t0, t0, 31
+13 53 15 00              # srli t1, a0, 1
+13 73 f3 3f              # andi t1, t1, 0x3ff
+13 13 53 01              # slli t1, t1, 21
+b3 e2 62 00              # or t0, t0, t1
+13 53 b5 00              # srli t1, a0, 11
+13 73 13 00              # andi t1, t1, 1
+13 13 43 01              # slli t1, t1, 20
+b3 e2 62 00              # or t0, t0, t1
+37 f3 0f 00              # lui t1, 0xff
+33 73 65 00              # and t1, a0, t1
+33 e5 62 00              # or a0, t0, t1
+
+:fill  # 把 a0 填进指令，看看还有没有操作数
+33 6c ac 00              # or s8, s8, a0
+83 42 0d 00              # lbu t0, 0(s10)
+13 03 00 02              # li t1, ' '
+63 80 62 00 ~emit        # beq t0, t1, emit
+ef 00 00 00 ~comma       # jal ra, comma
+6f 00 00 00 ~operand     # j operand
+
+:emit  # 指令拼好了
+13 05 0c 00              # mv a0, s8
+ef 00 00 00 ~put         # jal ra, put
+
+:eol  # 一条语句之后只能是注释、换行或 EOT
+ef 00 00 00 ~blank       # jal ra, blank
+13 03 40 00              # li t1, 4
+63 00 65 00 ~line        # beq a0, t1, line
+13 03 a0 00              # li t1, '\n'
+63 00 65 00 ~line        # beq a0, t1, line
+13 03 30 02              # li t1, '#'
+63 00 65 00 ~line        # beq a0, t1, line
+6f 00 00 00 ~error       # j error
+
+:do.la  # la 寄存器, 标签：变成 auipc 和 addi
+ef 00 00 00 ~reg         # jal ra, reg
+13 0c 05 00              # mv s8, a0
+ef 00 00 00 ~comma       # jal ra, comma
+ef 00 00 00 ~label       # jal ra, label
+13 0d 05 00              # mv s10, a0
+b7 12 00 00              # lui t0, 0x1
+93 d2 12 00              # srli t0, t0, 1
+33 05 55 00              # add a0, a0, t0
+13 55 c5 00              # srli a0, a0, 12
+13 15 c5 00              # slli a0, a0, 12
+93 12 7c 00              # slli t0, s8, 7
+33 65 55 00              # or a0, a0, t0
+13 65 75 01              # ori a0, a0, 0x17
+ef 00 00 00 ~put         # jal ra, put
+13 15 4d 01              # slli a0, s10, 20
+93 12 7c 00              # slli t0, s8, 7
+33 65 55 00              # or a0, a0, t0
+93 12 fc 00              # slli t0, s8, 15
+33 65 55 00              # or a0, a0, t0
+13 65 35 01              # ori a0, a0, 0x13
+ef 00 00 00 ~put         # jal ra, put
+6f 00 00 00 ~eol         # j eol
+
+:do.li  # li 寄存器, 数字：一条 addi，或者 lui 加 addiw
+ef 00 00 00 ~reg         # jal ra, reg
+13 0c 05 00              # mv s8, a0
+ef 00 00 00 ~comma       # jal ra, comma
+ef 00 00 00 ~num         # jal ra, num
+13 0d 05 00              # mv s10, a0
+93 02 f5 7f              # addi t0, a0, 0x7ff
+93 82 12 00              # addi t0, t0, 1
+93 d2 c2 00              # srli t0, t0, 12
+63 90 02 00 ~li.big      # bnez t0, li.big
+13 15 45 01              # slli a0, a0, 20
+93 12 7c 00              # slli t0, s8, 7
+33 65 55 00              # or a0, a0, t0
+13 65 35 01              # ori a0, a0, 0x13
+ef 00 00 00 ~put         # jal ra, put
+6f 00 00 00 ~eol         # j eol
+
+:li.big  # 12 位放不下
+9b 02 05 00              # sext.w t0, a0
+63 90 a2 00 ~error       # bne t0, a0, error
+b7 12 00 00              # lui t0, 0x1
+93 d2 12 00              # srli t0, t0, 1
+33 05 55 00              # add a0, a0, t0
+13 55 c5 00              # srli a0, a0, 12
+13 15 c5 00              # slli a0, a0, 12
+93 12 7c 00              # slli t0, s8, 7
+33 65 55 00              # or a0, a0, t0
+13 65 75 03              # ori a0, a0, 0x37
+ef 00 00 00 ~put         # jal ra, put
+13 15 4d 01              # slli a0, s10, 20
+1b 05 05 00              # sext.w a0, a0
+63 00 05 00 ~eol         # beqz a0, eol
+93 12 7c 00              # slli t0, s8, 7
+33 65 55 00              # or a0, a0, t0
+93 12 fc 00              # slli t0, s8, 15
+33 65 55 00              # or a0, a0, t0
+13 65 b5 01              # ori a0, a0, 0x1b
+ef 00 00 00 ~put         # jal ra, put
+6f 00 00 00 ~eol         # j eol
+
+:do.data  # .byte .word .dword，s8 是每个数的字节数
+ef 00 00 00 ~num         # jal ra, num
+93 02 80 00              # li t0, 8
+63 00 5c 00 ~data.put    # beq s8, t0, data.put
+93 12 3c 00              # slli t0, s8, 3
+13 03 10 00              # li t1, 1
+33 13 53 00              # sll t1, t1, t0
+93 53 13 00              # srli t2, t1, 1
+b3 02 75 00              # add t0, a0, t2
+33 03 73 00              # add t1, t1, t2
+63 f0 62 00 ~error       # bgeu t0, t1, error
+
+:data.put  # 从低位开始逐个字节写
+93 02 0c 00              # mv t0, s8
+
+:data.one
+23 80 a9 00              # sb a0, 0(s3)
+93 89 19 00              # addi s3, s3, 1
+13 55 85 00              # srli a0, a0, 8
+93 82 f2 ff              # addi t0, t0, -1
+63 90 02 00 ~data.one    # bnez t0, data.one
+ef 00 00 00 ~blank       # jal ra, blank
+13 03 c0 02              # li t1, ','
+63 10 65 00 ~eol         # bne a0, t1, eol
+93 84 14 00              # addi s1, s1, 1
+6f 00 00 00 ~do.data     # j do.data
+
+:do.ascii  # .ascii "文字"
+ef 00 00 00 ~blank       # jal ra, blank
+13 03 20 02              # li t1, '"'
+63 10 65 00 ~error       # bne a0, t1, error
+93 84 14 00              # addi s1, s1, 1
+
+:ascii.one
+83 c2 04 00              # lbu t0, 0(s1)
+13 03 20 02              # li t1, '"'
+63 80 62 00 ~ascii.end   # beq t0, t1, ascii.end
+ef 00 00 00 ~char        # jal ra, char
+23 80 a9 00              # sb a0, 0(s3)
+93 89 19 00              # addi s3, s3, 1
+6f 00 00 00 ~ascii.one   # j ascii.one
+
+:ascii.end
+93 84 14 00              # addi s1, s1, 1
+6f 00 00 00 ~eol         # j eol
+
+:do.zero  # .zero 个数
+ef 00 00 00 ~num         # jal ra, num
+93 52 75 01              # srli t0, a0, 23
+63 90 02 00 ~error       # bnez t0, error
+
+:zero.one
+63 00 05 00 ~eol         # beqz a0, eol
+63 f0 99 01 ~error       # bgeu s3, s9, error
+23 80 09 00              # sb zero, 0(s3)
+93 89 19 00              # addi s3, s3, 1
+13 05 f5 ff              # addi a0, a0, -1
+6f 00 00 00 ~zero.one    # j zero.one
+
+:do.balign  # .balign 倍数, 0：用 0 补齐
+ef 00 00 00 ~num         # jal ra, num
+93 02 f5 ff              # addi t0, a0, -1
+13 d3 c2 00              # srli t1, t0, 12
+63 10 03 00 ~error       # bnez t1, error
+33 f3 a2 00              # and t1, t0, a0
+63 10 03 00 ~error       # bnez t1, error
+13 8c 02 00              # mv s8, t0
+ef 00 00 00 ~comma       # jal ra, comma
+ef 00 00 00 ~num         # jal ra, num
+63 10 05 00 ~error       # bnez a0, error
+
+:balign.one
+b3 82 29 41              # sub t0, s3, s2
+b3 f2 82 01              # and t0, t0, s8
+63 80 02 00 ~eol         # beqz t0, eol
+23 80 09 00              # sb zero, 0(s3)
+93 89 19 00              # addi s3, s3, 1
+6f 00 00 00 ~balign.one  # j balign.one
+
+:put  # 把 a0 作为一条指令写进成品
+93 f2 39 00              # andi t0, s3, 3
+63 90 02 00 ~error       # bnez t0, error
+23 a0 a9 00              # sw a0, 0(s3)
+93 89 49 00              # addi s3, s3, 4
+67 80 00 00              # ret
+
+:blank  # 跳过空格、制表符和 CR。a0 = 后面的字符，还没有读走
+03 c5 04 00              # lbu a0, 0(s1)
+13 03 00 02              # li t1, ' '
+63 00 65 00 ~blank.1     # beq a0, t1, blank.1
+13 03 90 00              # li t1, '\t'
+63 00 65 00 ~blank.1     # beq a0, t1, blank.1
+13 03 d0 00              # li t1, 13
+63 00 65 00 ~blank.1     # beq a0, t1, blank.1
+67 80 00 00              # ret
+
+:blank.1
+93 84 14 00              # addi s1, s1, 1
+6f 00 00 00 ~blank       # j blank
+
+:comma  # 必须有一个逗号
+13 01 81 ff              # addi sp, sp, -8
+23 30 11 00              # sd ra, 0(sp)
+ef 00 00 00 ~blank       # jal ra, blank
+13 03 c0 02              # li t1, ','
+63 10 65 00 ~error       # bne a0, t1, error
+93 84 14 00              # addi s1, s1, 1
+83 30 01 00              # ld ra, 0(sp)
+13 01 81 00              # addi sp, sp, 8
+67 80 00 00              # ret
+
+:isname  # t0 能出现在名字里吗？t1 = 1 或 0
+13 e3 02 02              # ori t1, t0, 0x20
+13 03 f3 f9              # addi t1, t1, -97
+13 33 a3 01              # sltiu t1, t1, 26
+63 10 03 00 ~isname.1    # bnez t1, isname.1
+13 83 02 fd              # addi t1, t0, -48
+13 33 a3 00              # sltiu t1, t1, 10
+63 10 03 00 ~isname.1    # bnez t1, isname.1
+13 83 22 fd              # addi t1, t0, -46
+13 33 13 00              # seqz t1, t1
+63 10 03 00 ~isname.1    # bnez t1, isname.1
+13 83 12 fa              # addi t1, t0, -95
+13 33 13 00              # seqz t1, t1
+
+:isname.1
+67 80 00 00              # ret
+
+:word  # 读一个名字。a1 = 地址，a2 = 长度，a0 = 后面的字符
+13 01 81 ff              # addi sp, sp, -8
+23 30 11 00              # sd ra, 0(sp)
+ef 00 00 00 ~blank       # jal ra, blank
+93 85 04 00              # mv a1, s1
+
+:word.1
+83 c2 04 00              # lbu t0, 0(s1)
+ef 00 00 00 ~isname      # jal ra, isname
+63 00 03 00 ~word.2      # beqz t1, word.2
+93 84 14 00              # addi s1, s1, 1
+6f 00 00 00 ~word.1      # j word.1
+
+:word.2
+13 85 02 00              # mv a0, t0
+33 86 b4 40              # sub a2, s1, a1
+83 30 01 00              # ld ra, 0(sp)
+13 01 81 00              # addi sp, sp, 8
+67 80 00 00              # ret
+
+:pack  # 把名字变成 8 个字符，不足的用空格补齐，放进 a3
+63 00 06 00 ~error       # beqz a2, error
+93 32 96 00              # sltiu t0, a2, 9
+63 80 02 00 ~error       # beqz t0, error
+93 06 00 00              # li a3, 0
+93 02 80 00              # li t0, 8
+
+:pack.1  # 从最后一个字符开始
+93 82 f2 ff              # addi t0, t0, -1
+13 03 00 02              # li t1, ' '
+63 f0 c2 00 ~pack.2      # bgeu t0, a2, pack.2
+33 83 55 00              # add t1, a1, t0
+03 43 03 00              # lbu t1, 0(t1)
+
+:pack.2
+93 96 86 00              # slli a3, a3, 8
+b3 e6 66 00              # or a3, a3, t1
+63 90 02 00 ~pack.1      # bnez t0, pack.1
+67 80 00 00              # ret
+
+:reg  # 读一个寄存器，a0 = 编号
+13 01 81 ff              # addi sp, sp, -8
+23 30 11 00              # sd ra, 0(sp)
+ef 00 00 00 ~word        # jal ra, word
+93 32 56 00              # sltiu t0, a2, 5
+63 80 02 00 ~error       # beqz t0, error
+ef 00 00 00 ~pack        # jal ra, pack
+93 96 06 02              # slli a3, a3, 32
+93 d6 06 02              # srli a3, a3, 32
+97 02 00 00 ~regs        # la t0, regs
+93 82 02 00 ~regs        # （同上）
+13 05 00 00              # li a0, 0
+
+:reg.1
+03 e3 02 00              # lwu t1, 0(t0)
+63 00 d3 00 ~reg.2       # beq t1, a3, reg.2
+93 82 42 00              # addi t0, t0, 4
+13 05 15 00              # addi a0, a0, 1
+13 33 05 02              # sltiu t1, a0, 32
+63 10 03 00 ~reg.1       # bnez t1, reg.1
+6f 00 00 00 ~error       # j error
+
+:reg.2
+83 30 01 00              # ld ra, 0(sp)
+13 01 81 00              # addi sp, sp, 8
+67 80 00 00              # ret
+
+:lookup  # 在标签表里找 a1、a2 表示的名字。a0 = 找到的项，或者 0
+13 05 0a 00              # mv a0, s4
+
+:lookup.1
+63 00 55 01 ~lookup.4    # beq a0, s5, lookup.4
+83 32 85 00              # ld t0, 8(a0)
+63 90 c2 00 ~lookup.3    # bne t0, a2, lookup.3
+83 32 05 00              # ld t0, 0(a0)
+13 83 05 00              # mv t1, a1
+b3 83 c5 00              # add t2, a1, a2
+
+:lookup.2  # 逐个字符比较
+63 00 73 00 ~lookup.5    # beq t1, t2, lookup.5
+03 ce 02 00              # lbu t3, 0(t0)
+83 4e 03 00              # lbu t4, 0(t1)
+93 82 12 00              # addi t0, t0, 1
+13 03 13 00              # addi t1, t1, 1
+63 00 de 01 ~lookup.2    # beq t3, t4, lookup.2
+
+:lookup.3
+13 05 85 01              # addi a0, a0, 24
+6f 00 00 00 ~lookup.1    # j lookup.1
+
+:lookup.4
+13 05 00 00              # li a0, 0
+
+:lookup.5
+67 80 00 00              # ret
+
+:label  # 读一个标签，a0 = 从当前位置到它的距离
+13 01 81 ff              # addi sp, sp, -8
+23 30 11 00              # sd ra, 0(sp)
+ef 00 00 00 ~word        # jal ra, word
+63 00 06 00 ~error       # beqz a2, error
+13 05 00 00              # li a0, 0
+63 00 0b 00 ~label.1     # beqz s6, label.1
+ef 00 00 00 ~lookup      # jal ra, lookup
+63 00 05 00 ~error       # beqz a0, error
+03 35 05 01              # ld a0, 16(a0)
+33 05 35 41              # sub a0, a0, s3
+
+:label.1
+83 30 01 00              # ld ra, 0(sp)
+13 01 81 00              # addi sp, sp, 8
+67 80 00 00              # ret
+
+:check12  # a0 必须放得进 12 位有符号数
+93 02 f5 7f              # addi t0, a0, 0x7ff
+93 82 12 00              # addi t0, t0, 1
+93 d2 c2 00              # srli t0, t0, 12
+63 90 02 00 ~error       # bnez t0, error
+67 80 00 00              # ret
+
+:mem  # 读 数字(寄存器)。a0 = 数字的低 12 位，a1 = 寄存器
+13 01 01 ff              # addi sp, sp, -16
+23 30 11 00              # sd ra, 0(sp)
+ef 00 00 00 ~num         # jal ra, num
+ef 00 00 00 ~check12     # jal ra, check12
+13 15 45 03              # slli a0, a0, 52
+13 55 45 03              # srli a0, a0, 52
+23 34 a1 00              # sd a0, 8(sp)
+ef 00 00 00 ~blank       # jal ra, blank
+13 03 80 02              # li t1, '('
+63 10 65 00 ~error       # bne a0, t1, error
+93 84 14 00              # addi s1, s1, 1
+ef 00 00 00 ~reg         # jal ra, reg
+93 05 05 00              # mv a1, a0
+ef 00 00 00 ~blank       # jal ra, blank
+13 03 90 02              # li t1, ')'
+63 10 65 00 ~error       # bne a0, t1, error
+93 84 14 00              # addi s1, s1, 1
+03 35 81 00              # ld a0, 8(sp)
+83 30 01 00              # ld ra, 0(sp)
+13 01 01 01              # addi sp, sp, 16
+67 80 00 00              # ret
+
+:char  # 读一个字符，可以是转义。a0 = 字符
+03 c5 04 00              # lbu a0, 0(s1)
+93 84 14 00              # addi s1, s1, 1
+13 03 40 00              # li t1, 4
+63 00 65 00 ~error       # beq a0, t1, error
+13 03 a0 00              # li t1, '\n'
+63 00 65 00 ~error       # beq a0, t1, error
+13 03 c0 05              # li t1, '\\'
+63 10 65 00 ~char.1      # bne a0, t1, char.1
+83 c2 04 00              # lbu t0, 0(s1)
+93 84 14 00              # addi s1, s1, 1
+13 05 a0 00              # li a0, '\n'
+13 03 e0 06              # li t1, 'n'
+63 80 62 00 ~char.1      # beq t0, t1, char.1
+13 05 90 00              # li a0, '\t'
+13 03 40 07              # li t1, 't'
+63 80 62 00 ~char.1      # beq t0, t1, char.1
+13 85 02 00              # mv a0, t0
+13 03 c0 05              # li t1, '\\'
+63 80 62 00 ~char.1      # beq t0, t1, char.1
+13 03 70 02              # li t1, '\''
+63 80 62 00 ~char.1      # beq t0, t1, char.1
+13 03 20 02              # li t1, '"'
+63 90 62 00 ~error       # bne t0, t1, error
+
+:char.1
+67 80 00 00              # ret
+
+:num  # 读一个数字：十进制、0x 十六进制、负数，或者 '字符'。a0 = 数值
+13 01 81 ff              # addi sp, sp, -8
+23 30 11 00              # sd ra, 0(sp)
+ef 00 00 00 ~blank       # jal ra, blank
+13 03 70 02              # li t1, '\''
+63 00 65 00 ~num.char    # beq a0, t1, num.char
+93 06 00 00              # li a3, 0
+13 03 d0 02              # li t1, '-'
+63 10 65 00 ~num.1       # bne a0, t1, num.1
+93 06 10 00              # li a3, 1
+93 84 14 00              # addi s1, s1, 1
+
+:num.1  # 判断进制
+13 07 a0 00              # li a4, 10
+83 c2 04 00              # lbu t0, 0(s1)
+13 03 00 03              # li t1, '0'
+63 90 62 00 ~num.2       # bne t0, t1, num.2
+83 c2 14 00              # lbu t0, 1(s1)
+13 83 02 fd              # addi t1, t0, -48
+13 33 a3 00              # sltiu t1, t1, 10
+63 10 03 00 ~error       # bnez t1, error
+13 03 80 07              # li t1, 'x'
+63 90 62 00 ~num.2       # bne t0, t1, num.2
+13 07 00 01              # li a4, 16
+93 84 24 00              # addi s1, s1, 2
+
+:num.2
+13 05 00 00              # li a0, 0
+93 87 04 00              # mv a5, s1
+
+:num.3  # 一位数字
+83 c2 04 00              # lbu t0, 0(s1)
+13 83 02 fd              # addi t1, t0, -48
+93 33 a3 00              # sltiu t2, t1, 10
+63 90 03 00 ~num.4       # bnez t2, num.4
+93 03 a0 00              # li t2, 10
+63 00 77 00 ~num.5       # beq a4, t2, num.5
+13 e3 02 02              # ori t1, t0, 0x20
+13 03 f3 f9              # addi t1, t1, -97
+93 33 63 00              # sltiu t2, t1, 6
+63 80 03 00 ~num.5       # beqz t2, num.5
+13 03 a3 00              # addi t1, t1, 10
+
+:num.4
+93 53 c5 03              # srli t2, a0, 60
+63 90 03 00 ~error       # bnez t2, error
+33 05 e5 02              # mul a0, a0, a4
+33 05 65 00              # add a0, a0, t1
+93 84 14 00              # addi s1, s1, 1
+6f 00 00 00 ~num.3       # j num.3
+
+:num.5  # 数字结束
+63 80 f4 00 ~error       # beq s1, a5, error
+ef 00 00 00 ~isname      # jal ra, isname
+63 10 03 00 ~error       # bnez t1, error
+63 80 06 00 ~num.6       # beqz a3, num.6
+33 05 a0 40              # neg a0, a0
+
+:num.6
+83 30 01 00              # ld ra, 0(sp)
+13 01 81 00              # addi sp, sp, 8
+67 80 00 00              # ret
+
+:num.char
+93 84 14 00              # addi s1, s1, 1
+ef 00 00 00 ~char        # jal ra, char
+83 c2 04 00              # lbu t0, 0(s1)
+13 03 70 02              # li t1, '\''
+63 90 62 00 ~error       # bne t0, t1, error
+93 84 14 00              # addi s1, s1, 1
+6f 00 00 00 ~num.6       # j num.6
+
+:dump  # 把成品输出成十六进制文本
+93 04 09 00              # mv s1, s2
+
+:dump.1
+63 80 34 01 ~dump.2      # beq s1, s3, dump.2
+83 c5 04 00              # lbu a1, 0(s1)
+13 d5 45 00              # srli a0, a1, 4
+ef 00 00 00 ~puthex      # jal ra, puthex
+13 f5 f5 00              # andi a0, a1, 15
+ef 00 00 00 ~puthex      # jal ra, puthex
+93 84 14 00              # addi s1, s1, 1
+33 83 24 41              # sub t1, s1, s2
+13 73 f3 01              # andi t1, t1, 31
+63 10 03 00 ~dump.1      # bnez t1, dump.1
+13 05 a0 00              # li a0, '\n'
+ef 00 00 00 ~putc        # jal ra, putc
+6f 00 00 00 ~dump.1      # j dump.1
+
+:dump.2
+13 05 a0 00              # li a0, '\n'
+ef 00 00 00 ~putc        # jal ra, putc
+b7 55 00 00              # li a1, 0x5555
+9b 85 55 55              # （同上）
+
+:off  # 关机，a1 是关机代码
+b7 02 10 00              # lui t0, 0x100
+23 a0 b2 00              # sw a1, 0(t0)
+
+:halt
+6f 00 00 00 ~halt        # j halt
+
+:error  # 输出 '?' 和行号，然后以失败状态关机
+13 05 f0 03              # li a0, '?'
+ef 00 00 00 ~putc        # jal ra, putc
+13 0e 0a 00              # mv t3, s4
+
+:error.1
+13 03 a0 00              # li t1, 10
+b3 f3 6b 02              # remu t2, s7, t1
+b3 db 6b 02              # divu s7, s7, t1
+93 83 03 03              # addi t2, t2, 48
+13 0e fe ff              # addi t3, t3, -1
+23 00 7e 00              # sb t2, 0(t3)
+63 90 0b 00 ~error.1     # bnez s7, error.1
+
+:error.2
+03 45 0e 00              # lbu a0, 0(t3)
+ef 00 00 00 ~putc        # jal ra, putc
+13 0e 1e 00              # addi t3, t3, 1
+63 10 4e 01 ~error.2     # bne t3, s4, error.2
+13 05 a0 00              # li a0, '\n'
+ef 00 00 00 ~putc        # jal ra, putc
+b7 35 01 00              # li a1, 0x13333
+9b 85 35 33              # （同上）
+6f 00 00 00 ~off         # j off
+
+:puthex  # 输出 a0 代表的一个十六进制数字，然后返回
+13 05 05 03              # addi a0, a0, 48
+93 32 a5 03              # sltiu t0, a0, 58
+63 90 02 00 ~putc        # bnez t0, putc
+13 05 75 02              # addi a0, a0, 39
+
+:putc  # 等待并输出 a0，只改动 t0
+83 42 54 00              # lbu t0, 5(s0)
+93 f2 02 02              # andi t0, t0, 0x20
+63 80 02 00 ~putc        # beqz t0, putc
+23 00 a4 00              # sb a0, 0(s0)
+67 80 00 00              # ret
+
+:regs  # 寄存器的名字，每个 4 个字符，按编号排列
+7a 65 72 6f 72 61 20 20  # .ascii "zerora  sp  gp  tp  t0  t1  t2  "
+73 70 20 20 67 70 20 20
+74 70 20 20 74 30 20 20
+74 31 20 20 74 32 20 20
+73 30 20 20 73 31 20 20  # .ascii "s0  s1  a0  a1  a2  a3  a4  a5  "
+61 30 20 20 61 31 20 20
+61 32 20 20 61 33 20 20
+61 34 20 20 61 35 20 20
+61 36 20 20 61 37 20 20  # .ascii "a6  a7  s2  s3  s4  s5  s6  s7  "
+73 32 20 20 73 33 20 20
+73 34 20 20 73 35 20 20
+73 36 20 20 73 37 20 20
+73 38 20 20 73 39 20 20  # .ascii "s8  s9  s10 s11 t3  t4  t5  t6  "
+73 31 30 20 73 31 31 20
+74 33 20 20 74 34 20 20
+74 35 20 20 74 36 20 20
+
+# 指令表。每项 16 字节：
+#   8 个字符的名字，4 个字符的操作数格式，4 个字节的固定位。
+#
+# 操作数格式：
+#   d 目的寄存器        i 12 位有符号数       b 条件跳转的标签
+#   s 第一个来源        h 移位 0 到 63        j jal 的标签
+#   t 第二个来源        w 移位 0 到 31        c CSR 编号
+#   m 读内存的地址      u 20 位无符号数       z 小常数 0 到 31
+#   n 写内存的地址
+# 大写字母是需要单独处理的语句：
+#   A la   L li   D 数据   S 文字   Z 填 0   G 对齐
+
+:table
+# 计算
+61 64 64 20 20 20 20 20  # .ascii "add     dst "
+64 73 74 20
+33 00 00 00              # .word 0x00000033
+73 75 62 20 20 20 20 20  # .ascii "sub     dst "
+64 73 74 20
+33 00 00 40              # .word 0x40000033
+73 6c 6c 20 20 20 20 20  # .ascii "sll     dst "
+64 73 74 20
+33 10 00 00              # .word 0x00001033
+73 6c 74 20 20 20 20 20  # .ascii "slt     dst "
+64 73 74 20
+33 20 00 00              # .word 0x00002033
+73 6c 74 75 20 20 20 20  # .ascii "sltu    dst "
+64 73 74 20
+33 30 00 00              # .word 0x00003033
+78 6f 72 20 20 20 20 20  # .ascii "xor     dst "
+64 73 74 20
+33 40 00 00              # .word 0x00004033
+73 72 6c 20 20 20 20 20  # .ascii "srl     dst "
+64 73 74 20
+33 50 00 00              # .word 0x00005033
+73 72 61 20 20 20 20 20  # .ascii "sra     dst "
+64 73 74 20
+33 50 00 40              # .word 0x40005033
+6f 72 20 20 20 20 20 20  # .ascii "or      dst "
+64 73 74 20
+33 60 00 00              # .word 0x00006033
+61 6e 64 20 20 20 20 20  # .ascii "and     dst "
+64 73 74 20
+33 70 00 00              # .word 0x00007033
+# 32 位计算
+61 64 64 77 20 20 20 20  # .ascii "addw    dst "
+64 73 74 20
+3b 00 00 00              # .word 0x0000003b
+73 75 62 77 20 20 20 20  # .ascii "subw    dst "
+64 73 74 20
+3b 00 00 40              # .word 0x4000003b
+73 6c 6c 77 20 20 20 20  # .ascii "sllw    dst "
+64 73 74 20
+3b 10 00 00              # .word 0x0000103b
+73 72 6c 77 20 20 20 20  # .ascii "srlw    dst "
+64 73 74 20
+3b 50 00 00              # .word 0x0000503b
+73 72 61 77 20 20 20 20  # .ascii "sraw    dst "
+64 73 74 20
+3b 50 00 40              # .word 0x4000503b
+# 乘除（M 扩展）
+6d 75 6c 20 20 20 20 20  # .ascii "mul     dst "
+64 73 74 20
+33 00 00 02              # .word 0x02000033
+6d 75 6c 68 20 20 20 20  # .ascii "mulh    dst "
+64 73 74 20
+33 10 00 02              # .word 0x02001033
+6d 75 6c 68 73 75 20 20  # .ascii "mulhsu  dst "
+64 73 74 20
+33 20 00 02              # .word 0x02002033
+6d 75 6c 68 75 20 20 20  # .ascii "mulhu   dst "
+64 73 74 20
+33 30 00 02              # .word 0x02003033
+64 69 76 20 20 20 20 20  # .ascii "div     dst "
+64 73 74 20
+33 40 00 02              # .word 0x02004033
+64 69 76 75 20 20 20 20  # .ascii "divu    dst "
+64 73 74 20
+33 50 00 02              # .word 0x02005033
+72 65 6d 20 20 20 20 20  # .ascii "rem     dst "
+64 73 74 20
+33 60 00 02              # .word 0x02006033
+72 65 6d 75 20 20 20 20  # .ascii "remu    dst "
+64 73 74 20
+33 70 00 02              # .word 0x02007033
+6d 75 6c 77 20 20 20 20  # .ascii "mulw    dst "
+64 73 74 20
+3b 00 00 02              # .word 0x0200003b
+64 69 76 77 20 20 20 20  # .ascii "divw    dst "
+64 73 74 20
+3b 40 00 02              # .word 0x0200403b
+64 69 76 75 77 20 20 20  # .ascii "divuw   dst "
+64 73 74 20
+3b 50 00 02              # .word 0x0200503b
+72 65 6d 77 20 20 20 20  # .ascii "remw    dst "
+64 73 74 20
+3b 60 00 02              # .word 0x0200603b
+72 65 6d 75 77 20 20 20  # .ascii "remuw   dst "
+64 73 74 20
+3b 70 00 02              # .word 0x0200703b
+# 带常数的计算
+61 64 64 69 20 20 20 20  # .ascii "addi    dsi "
+64 73 69 20
+13 00 00 00              # .word 0x00000013
+73 6c 74 69 20 20 20 20  # .ascii "slti    dsi "
+64 73 69 20
+13 20 00 00              # .word 0x00002013
+73 6c 74 69 75 20 20 20  # .ascii "sltiu   dsi "
+64 73 69 20
+13 30 00 00              # .word 0x00003013
+78 6f 72 69 20 20 20 20  # .ascii "xori    dsi "
+64 73 69 20
+13 40 00 00              # .word 0x00004013
+6f 72 69 20 20 20 20 20  # .ascii "ori     dsi "
+64 73 69 20
+13 60 00 00              # .word 0x00006013
+61 6e 64 69 20 20 20 20  # .ascii "andi    dsi "
+64 73 69 20
+13 70 00 00              # .word 0x00007013
+73 6c 6c 69 20 20 20 20  # .ascii "slli    dsh "
+64 73 68 20              # （同上）
+13 10 00 00              # .word 0x00001013
+73 72 6c 69 20 20 20 20  # .ascii "srli    dsh "
+64 73 68 20              # （同上）
+13 50 00 00              # .word 0x00005013
+73 72 61 69 20 20 20 20  # .ascii "srai    dsh "
+64 73 68 20
+13 50 00 40              # .word 0x40005013
+61 64 64 69 77 20 20 20  # .ascii "addiw   dsi "
+64 73 69 20
+1b 00 00 00              # .word 0x0000001b
+73 6c 6c 69 77 20 20 20  # .ascii "slliw   dsw "
+64 73 77 20
+1b 10 00 00              # .word 0x0000101b
+73 72 6c 69 77 20 20 20  # .ascii "srliw   dsw "
+64 73 77 20
+1b 50 00 00              # .word 0x0000501b
+73 72 61 69 77 20 20 20  # .ascii "sraiw   dsw "
+64 73 77 20
+1b 50 00 40              # .word 0x4000501b
+6c 75 69 20 20 20 20 20  # .ascii "lui     du  "
+64 75 20 20
+37 00 00 00              # .word 0x00000037
+61 75 69 70 63 20 20 20  # .ascii "auipc   du  "
+64 75 20 20
+17 00 00 00              # .word 0x00000017
+# 读内存
+6c 62 20 20 20 20 20 20  # .ascii "lb      dm  "
+64 6d 20 20
+03 00 00 00              # .word 0x00000003
+6c 68 20 20 20 20 20 20  # .ascii "lh      dm  "
+64 6d 20 20
+03 10 00 00              # .word 0x00001003
+6c 77 20 20 20 20 20 20  # .ascii "lw      dm  "
+64 6d 20 20
+03 20 00 00              # .word 0x00002003
+6c 64 20 20 20 20 20 20  # .ascii "ld      dm  "
+64 6d 20 20
+03 30 00 00              # .word 0x00003003
+6c 62 75 20 20 20 20 20  # .ascii "lbu     dm  "
+64 6d 20 20
+03 40 00 00              # .word 0x00004003
+6c 68 75 20 20 20 20 20  # .ascii "lhu     dm  "
+64 6d 20 20
+03 50 00 00              # .word 0x00005003
+6c 77 75 20 20 20 20 20  # .ascii "lwu     dm  "
+64 6d 20 20
+03 60 00 00              # .word 0x00006003
+# 写内存
+73 62 20 20 20 20 20 20  # .ascii "sb      tn  "
+74 6e 20 20
+23 00 00 00              # .word 0x00000023
+73 68 20 20 20 20 20 20  # .ascii "sh      tn  "
+74 6e 20 20
+23 10 00 00              # .word 0x00001023
+73 77 20 20 20 20 20 20  # .ascii "sw      tn  "
+74 6e 20 20
+23 20 00 00              # .word 0x00002023
+73 64 20 20 20 20 20 20  # .ascii "sd      tn  "
+74 6e 20 20
+23 30 00 00              # .word 0x00003023
+# 跳转
+62 65 71 20 20 20 20 20  # .ascii "beq     stb "
+73 74 62 20
+63 00 00 00              # .word 0x00000063
+62 6e 65 20 20 20 20 20  # .ascii "bne     stb "
+73 74 62 20
+63 10 00 00              # .word 0x00001063
+62 6c 74 20 20 20 20 20  # .ascii "blt     stb "
+73 74 62 20
+63 40 00 00              # .word 0x00004063
+62 67 65 20 20 20 20 20  # .ascii "bge     stb "
+73 74 62 20
+63 50 00 00              # .word 0x00005063
+62 6c 74 75 20 20 20 20  # .ascii "bltu    stb "
+73 74 62 20
+63 60 00 00              # .word 0x00006063
+62 67 65 75 20 20 20 20  # .ascii "bgeu    stb "
+73 74 62 20
+63 70 00 00              # .word 0x00007063
+6a 61 6c 20 20 20 20 20  # .ascii "jal     dj  "
+64 6a 20 20
+6f 00 00 00              # .word 0x0000006f
+6a 61 6c 72 20 20 20 20  # .ascii "jalr    dm  "
+64 6d 20 20
+67 00 00 00              # .word 0x00000067
+# 系统
+65 63 61 6c 6c 20 20 20  # .ascii "ecall       "
+20 20 20 20
+73 00 00 00              # .word 0x00000073
+65 62 72 65 61 6b 20 20  # .ascii "ebreak      "
+20 20 20 20
+73 00 10 00              # .word 0x00100073
+6d 72 65 74 20 20 20 20  # .ascii "mret        "
+20 20 20 20
+73 00 20 30              # .word 0x30200073
+73 72 65 74 20 20 20 20  # .ascii "sret        "
+20 20 20 20
+73 00 20 10              # .word 0x10200073
+77 66 69 20 20 20 20 20  # .ascii "wfi         "
+20 20 20 20
+73 00 50 10              # .word 0x10500073
+66 65 6e 63 65 20 20 20  # .ascii "fence       "
+20 20 20 20
+0f 00 f0 0f              # .word 0x0ff0000f
+66 65 6e 63 65 2e 69 20  # .ascii "fence.i     "
+20 20 20 20
+0f 10 00 00              # .word 0x0000100f
+63 73 72 72 77 20 20 20  # .ascii "csrrw   dcs "
+64 63 73 20
+73 10 00 00              # .word 0x00001073
+63 73 72 72 73 20 20 20  # .ascii "csrrs   dcs "
+64 63 73 20
+73 20 00 00              # .word 0x00002073
+63 73 72 72 63 20 20 20  # .ascii "csrrc   dcs "
+64 63 73 20
+73 30 00 00              # .word 0x00003073
+63 73 72 72 77 69 20 20  # .ascii "csrrwi  dcz "
+64 63 7a 20
+73 50 00 00              # .word 0x00005073
+63 73 72 72 73 69 20 20  # .ascii "csrrsi  dcz "
+64 63 7a 20
+73 60 00 00              # .word 0x00006073
+63 73 72 72 63 69 20 20  # .ascii "csrrci  dcz "
+64 63 7a 20
+73 70 00 00              # .word 0x00007073
+# 别名：换一种写法的基本指令
+6e 6f 70 20 20 20 20 20  # .ascii "nop         "
+20 20 20 20
+13 00 00 00              # .word 0x00000013
+6d 76 20 20 20 20 20 20  # .ascii "mv      ds  "
+64 73 20 20
+13 00 00 00              # .word 0x00000013
+6e 6f 74 20 20 20 20 20  # .ascii "not     ds  "
+64 73 20 20
+13 40 f0 ff              # .word 0xfff04013
+6e 65 67 20 20 20 20 20  # .ascii "neg     dt  "
+64 74 20 20
+33 00 00 40              # .word 0x40000033
+73 65 71 7a 20 20 20 20  # .ascii "seqz    ds  "
+64 73 20 20
+13 30 10 00              # .word 0x00103013
+73 6e 65 7a 20 20 20 20  # .ascii "snez    dt  "
+64 74 20 20
+33 30 00 00              # .word 0x00003033
+73 65 78 74 2e 77 20 20  # .ascii "sext.w  ds  "
+64 73 20 20
+1b 00 00 00              # .word 0x0000001b
+62 65 71 7a 20 20 20 20  # .ascii "beqz    sb  "
+73 62 20 20
+63 00 00 00              # .word 0x00000063
+62 6e 65 7a 20 20 20 20  # .ascii "bnez    sb  "
+73 62 20 20
+63 10 00 00              # .word 0x00001063
+62 6c 74 7a 20 20 20 20  # .ascii "bltz    sb  "
+73 62 20 20
+63 40 00 00              # .word 0x00004063
+62 67 65 7a 20 20 20 20  # .ascii "bgez    sb  "
+73 62 20 20
+63 50 00 00              # .word 0x00005063
+6a 20 20 20 20 20 20 20  # .ascii "j       j   "
+6a 20 20 20
+6f 00 00 00              # .word 0x0000006f
+6a 72 20 20 20 20 20 20  # .ascii "jr      s   "
+73 20 20 20
+67 00 00 00              # .word 0x00000067
+72 65 74 20 20 20 20 20  # .ascii "ret         "
+20 20 20 20
+67 80 00 00              # .word 0x00008067
+63 73 72 72 20 20 20 20  # .ascii "csrr    dc  "
+64 63 20 20
+73 20 00 00              # .word 0x00002073
+63 73 72 77 20 20 20 20  # .ascii "csrw    cs  "
+63 73 20 20
+73 10 00 00              # .word 0x00001073
+# 需要单独处理的语句
+6c 61 20 20 20 20 20 20  # .ascii "la      A   "
+41 20 20 20
+00 00 00 00              # .word 0
+6c 69 20 20 20 20 20 20  # .ascii "li      L   "
+4c 20 20 20              # （同上）
+00 00 00 00              # .word 0
+2e 62 79 74 65 20 20 20  # .ascii ".byte   D   "
+44 20 20 20
+01 00 00 00              # .word 1
+2e 77 6f 72 64 20 20 20  # .ascii ".word   D   "
+44 20 20 20
+04 00 00 00              # .word 4
+2e 64 77 6f 72 64 20 20  # .ascii ".dword  D   "
+44 20 20 20
+08 00 00 00              # .word 8
+2e 61 73 63 69 69 20 20  # .ascii ".ascii  S   "
+53 20 20 20
+00 00 00 00              # .word 0
+2e 7a 65 72 6f 20 20 20  # .ascii ".zero   Z   "
+5a 20 20 20
+00 00 00 00              # .word 0
+2e 62 61 6c 69 67 6e 20  # .ascii ".balign G   "
+47 20 20 20
+00 00 00 00              # .word 0
+00 00 00 00 00 00 00 00  # .dword 0  # 表结束
