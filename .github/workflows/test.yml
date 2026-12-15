@@ -1,0 +1,31 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: 安装 QEMU 和 GNU 汇编器
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-misc binutils-riscv64-linux-gnu
+          qemu-system-riscv64 --version
+          riscv64-linux-gnu-as --version | head -1
+      - name: 检查模板
+        run: |
+          python3 tools/check.py
+          python3 tools/test_check.py
+      - name: 验收测试
+        run: python3 tools/test_all.py
