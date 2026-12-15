@@ -260,11 +260,11 @@ class Behaviour(unittest.TestCase):
             m.expect(b">")
             before = m.registers()
             self.assertEqual(m.memory(before["a1"], 4), bytes.fromhex("d00dfeed"), "a1 应指向设备树")
-            m.send(SPIN.encode() + EOT)
-            m.wait_pc(BASE + STEP)
+            # csrrs t0, mhartid, zero 只有在 M 模式才能执行，否则到不了后面的循环
+            m.send(b"f3 22 40 f1" + SPIN.encode() + EOT)
+            m.wait_pc(BASE + STEP + 4)
             after = m.registers()
             self.assertEqual((after["a0"], after["a1"]), (0, before["a1"]))
-            self.assertRegex(m.monitor("info registers"), r"priv\s+M\b")
 
     def test_other_cores_sleep(self):
         """多核时只有 0 号核心工作，其他核心留在种子里休眠"""

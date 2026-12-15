@@ -163,6 +163,7 @@ class Behaviour(unittest.TestCase):
 @unittest.skipUnless(GNU, "没有安装 RISC-V 版的 GNU binutils")
 class CompareWithGnu(unittest.TestCase):
     def same(self, source):
+        source += "\n    .balign 4, 0\n"         # GNU 总会把结尾补齐到 4 的倍数，这里让两边都补
         ours, theirs = to_bytes(build(PROGRAM, source)), gnu(source)
         if ours != theirs:
             at = next((i for i, (a, b) in enumerate(zip(ours, theirs)) if a != b), min(len(ours), len(theirs))) // 4 * 4
