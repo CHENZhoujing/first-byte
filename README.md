@@ -6,7 +6,23 @@
 
 > **English:** First Byte is a library of build-it-from-zero templates for software. Each template states a need, its dependencies, a language-neutral spec, a minimal reference implementation, and acceptance tests. The goal: give it a requirement and your constraints, get back a verifiable path from hand-written bytes to a working system. Docs are in Chinese for now; issues in English are welcome.
 
-> **当前状态：规划阶段。** 仓库里目前只有文档，还没有能运行的模板。下一步是 [M1：种子加载器](ROADMAP.md#m1种子加载器)。
+> **当前状态：第一个模板已经能运行。** [种子加载器](templates/seed-loader/README.md) 是一段 256 字节的机器码，每个字节都有注释，能加载它自己。下一步是 [M2：汇编器](ROADMAP.md#m2汇编器)。
+
+## 试一下
+
+装好 `qemu-system-riscv64`，在仓库根目录执行：
+
+```bash
+(cat templates/seed-loader/tests/hello.hex0; printf '\004') | qemu-system-riscv64 -machine virt -nographic -bios none -kernel templates/seed-loader/src/rv64-qemu-virt/seed.bin
+```
+
+你会看到：
+
+```text
+>hello, first byte
+```
+
+这台虚拟机里没有操作系统，也没有固件。`>` 是那 256 字节输出的，后面那行字来自一个以文本形式送进去的程序。
 
 ## 为什么做这个
 
@@ -18,7 +34,7 @@
 
 ## 它会怎么工作
 
-下面是设计目标，目前还没有实现。
+下面是设计目标，目前只有第 1 步对应的模板做好了。
 
 你给出需求和条件：
 
@@ -103,8 +119,9 @@
 
 ## 参与
 
-现在最需要的是对方向提意见：
+现在最需要的是：
 
+- 照着 [种子加载器](templates/seed-loader/README.md) 自己造一遍，告诉我们卡在了哪里
 - 科技树缺了什么，或者依赖顺序哪里不对
 - [待定的决定](ROADMAP.md#待定的决定) 你会怎么选，为什么
 - 模板规范有没有漏掉你照着造时必须知道的信息
