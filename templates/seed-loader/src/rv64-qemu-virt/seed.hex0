@@ -1,0 +1,108 @@
+# 种子加载器，变体 rv64-qemu-virt
+#
+# 从串口读十六进制文本，转成字节放到自己上方 1 MiB 处，然后跳过去执行。
+# 规格和编码方法见 ../../README.md。
+#
+# 每行格式：
+#   四个字节    # 地址  指令    操作数             说明
+#
+# 地址和跳转目标都从种子开头算起，十六进制。字节按小端序排列：
+# 指令 0x10000437 写成 37 04 00 10。
+#
+# 寄存器分工：
+#   s0  串口地址
+#   s1  加载地址（成品放在哪里）
+#   s2  下一个字节写到哪里
+#   s3  已经读到的高位数字；-1 表示还没有
+#   t0  getc 读到的字符
+#   t1  putc 要输出的字符，也用作临时变量
+#   t2  临时变量
+#   a0  核心编号，a1 设备树地址；除了开头检查 a0，全程不动
+
+# [00] start：准备
+63 1c 05 0e  # 00  bne     a0, zero, 0xf8     只留 0 号核心，其他去休眠 → park
+37 04 00 10  # 04  lui     s0, 0x10000        s0 = 0x10000000，串口
+97 04 10 00  # 08  auipc   s1, 0x100          s1 = 当前地址 + 1 MiB
+93 84 84 ff  # 0c  addi    s1, s1, -8         减去本条之前的 8 字节，s1 = 种子开头 + 1 MiB
+
+# [10] restart：从头接收
+13 89 04 00  # 10  addi    s2, s1, 0          写入位置回到开头
+93 09 f0 ff  # 14  addi    s3, zero, -1       还没有高位数字
+13 03 e0 03  # 18  addi    t1, zero, 0x3e     '>'
+ef 00 80 0c  # 1c  jal     ra, 0xe4           告诉对方可以发送了 → putc
+
+# [20] next：读一个字符，判断它是什么
+ef 00 00 0b  # 20  jal     ra, 0xd0           t0 = 字符 → getc
+13 03 40 00  # 24  addi    t1, zero, 0x04     EOT
+63 8c 62 08  # 28  beq     t0, t1, 0xc0       输入结束 → finish
+13 b3 12 02  # 2c  sltiu   t1, t0, 0x21       空格和控制字符？
+e3 18 03 fe  # 30  bne     t1, zero, 0x20     忽略 → next
+13 03 30 02  # 34  addi    t1, zero, 0x23     '#'
+63 88 62 04  # 38  beq     t0, t1, 0x88       注释 → comment
+13 03 b0 03  # 3c  addi    t1, zero, 0x3b     ';'
+63 84 62 04  # 40  beq     t0, t1, 0x88       注释 → comment
+13 83 02 fd  # 44  addi    t1, t0, -0x30      减去 '0'
+93 33 a3 00  # 48  sltiu   t2, t1, 10         是 0 到 9？
+63 9c 03 00  # 4c  bne     t2, zero, 0x64     是，t1 就是数值 → digit
+13 e3 02 02  # 50  ori     t1, t0, 0x20       大写变小写
+13 03 f3 f9  # 54  addi    t1, t1, -0x61      减去 'a'
+93 33 63 00  # 58  sltiu   t2, t1, 6          是 a 到 f？
+63 86 03 04  # 5c  beq     t2, zero, 0xa8     都不是，出错 → bad
+13 03 a3 00  # 60  addi    t1, t1, 10         a 代表 10
+
+# [64] digit：t1 是 0 到 15 的数值
+63 ce 09 00  # 64  blt     s3, zero, 0x80     还没有高位，这就是高位 → high
+93 99 49 00  # 68  slli    s3, s3, 4          高位左移 4 位
+33 63 33 01  # 6c  or      t1, t1, s3         和低位拼成一个字节
+23 00 69 00  # 70  sb      t1, 0(s2)          写进内存
+13 09 19 00  # 74  addi    s2, s2, 1          写入位置前进
+93 09 f0 ff  # 78  addi    s3, zero, -1       清空高位
+6f f0 5f fa  # 7c  jal     zero, 0x20         继续 → next
+
+# [80] high：记下高位
+93 09 03 00  # 80  addi    s3, t1, 0          存进 s3
+6f f0 df f9  # 84  jal     zero, 0x20         继续 → next
+
+# [88] comment：跳过注释
+ef 00 80 04  # 88  jal     ra, 0xd0           t0 = 字符 → getc
+13 03 40 00  # 8c  addi    t1, zero, 0x04     EOT
+63 88 62 02  # 90  beq     t0, t1, 0xc0       注释里也能结束输入 → finish
+13 03 a0 00  # 94  addi    t1, zero, 0x0a     LF
+e3 84 62 f8  # 98  beq     t0, t1, 0x20       注释结束 → next
+13 03 d0 00  # 9c  addi    t1, zero, 0x0d     CR
+e3 80 62 f8  # a0  beq     t0, t1, 0x20       注释结束 → next
+6f f0 5f fe  # a4  jal     zero, 0x88         还在注释里 → comment
+
+# [a8] bad：丢弃剩下的输入
+ef 00 80 02  # a8  jal     ra, 0xd0           t0 = 字符 → getc
+13 03 40 00  # ac  addi    t1, zero, 0x04     EOT
+e3 9c 62 fe  # b0  bne     t0, t1, 0xa8       直到输入结束 → bad
+
+# [b4] complain：报告错误
+13 03 f0 03  # b4  addi    t1, zero, 0x3f     '?'
+ef 00 c0 02  # b8  jal     ra, 0xe4           输出 → putc
+6f f0 5f f5  # bc  jal     zero, 0x10         重来 → restart
+
+# [c0] finish：检查并执行
+e3 da 09 fe  # c0  bge     s3, zero, 0xb4     多出半个字节，出错 → complain
+e3 08 99 fe  # c4  beq     s2, s1, 0xb4       什么都没收到，出错 → complain
+0f 10 00 00  # c8  fence.i                    让处理器看到刚写入的指令
+67 80 04 00  # cc  jalr    zero, 0(s1)        跳到加载地址，不再回来
+
+# [d0] getc：等待并读取一个字符到 t0
+83 42 54 00  # d0  lbu     t0, 5(s0)          读串口状态
+93 f2 12 00  # d4  andi    t0, t0, 0x01       第 0 位：有数据
+e3 8c 02 fe  # d8  beq     t0, zero, 0xd0     没有就继续等 → getc
+83 42 04 00  # dc  lbu     t0, 0(s0)          取出字符
+67 80 00 00  # e0  jalr    zero, 0(ra)        返回
+
+# [e4] putc：等待并输出 t1
+83 42 54 00  # e4  lbu     t0, 5(s0)          读串口状态
+93 f2 02 02  # e8  andi    t0, t0, 0x20       第 5 位：可以发送
+e3 8c 02 fe  # ec  beq     t0, zero, 0xe4     不行就继续等 → putc
+23 00 64 00  # f0  sb      t1, 0(s0)          送出字符
+67 80 00 00  # f4  jalr    zero, 0(ra)        返回
+
+# [f8] park：其他核心在这里休眠
+73 00 50 10  # f8  wfi                        等待中断
+6f f0 df ff  # fc  jal     zero, 0xf8         醒了就接着睡 → park

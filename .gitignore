@@ -1,0 +1,3 @@
+__pycache__/
+# 照着模板自己造出来的成品
+/templates/*/*.bin

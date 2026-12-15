@@ -1,0 +1,19 @@
+id = "seed-loader"
+name = "种子加载器"
+layer = 1
+status = "works"
+
+need = "把第一段程序以文本形式送进一台没有任何软件的机器"
+
+depends = []
+
+trusts = [
+    "QEMU 的 virt 机器，以及运行它的电脑",
+    "sed 和 xxd：只用来把第一份种子变成二进制",
+]
+
+test = "python3 tests/run.py"
+
+[[variant]]
+id = "rv64-qemu-virt"
+when = { arch = "rv64", platform = "qemu-virt" }
