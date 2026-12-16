@@ -1,0 +1,16 @@
+id = "mini-c"
+name = "小语言"
+layer = 2
+status = "works"
+
+need = "用变量、函数和算式写程序，不用再管寄存器和栈"
+
+depends = ["seed-loader", "label-hex", "assembler"]
+
+trusts = ["QEMU 的 virt 机器，以及运行它的电脑"]
+
+test = "python3 tests/run.py"
+
+[[variant]]
+id = "rv64-qemu-virt"
+when = { arch = "rv64", platform = "qemu-virt" }
