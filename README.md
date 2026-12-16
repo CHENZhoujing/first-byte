@@ -6,7 +6,7 @@
 
 > **English:** First Byte is a library of build-it-from-zero templates for software. Each template states a need, its dependencies, a language-neutral spec, a minimal reference implementation, and acceptance tests. The goal: give it a requirement and your constraints, get back a verifiable path from hand-written bytes to a working system. Docs are in Chinese for now; issues in English are welcome.
 
-> **当前状态：第一个模板已经能运行。** [种子加载器](templates/seed-loader/README.md) 是一段 256 字节的机器码，每个字节都有注释，能加载它自己。下一步是 [M2：汇编器](ROADMAP.md#m2汇编器)。
+> **当前状态：已经能写汇编了。** 从 256 字节的 [种子加载器](templates/seed-loader/README.md) 出发，经过 [标签汇编](templates/label-hex/README.md)，造出了能汇编自己的 [汇编器](templates/assembler/README.md)。下一步是 [M3：小语言](ROADMAP.md#m3小语言)。
 
 ## 试一下
 
@@ -34,7 +34,7 @@
 
 ## 它会怎么工作
 
-下面是设计目标，目前只有第 1 步对应的模板做好了。
+下面是设计目标，目前只有前 2 步对应的模板做好了。
 
 你给出需求和条件：
 

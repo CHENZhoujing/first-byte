@@ -1,0 +1,308 @@
+# 标签汇编本身，改用带标签的格式书写。
+# 把它交给标签汇编，得到的结果必须和 src 里手算距离的版本完全相同。
+
+:start  # 准备
+37 04 00 10              # lui s0, 0x10000
+17 0a 10 00              # auipc s4, 0x100
+13 0a ca ff              # addi s4, s4, -4
+b7 02 f0 00              # lui t0, 0xf00
+33 09 5a 00              # add s2, s4, t0
+b7 02 00 01              # lui t0, 0x1000
+b3 0c 59 00              # add s9, s2, t0
+93 0a 0a 00              # addi s5, s4, 0
+13 0b 00 00              # addi s6, zero, 0
+93 84 0c 00              # addi s1, s9, 0
+
+:read  # 把输入全部读进内存，包括最后的 EOT
+83 42 54 00              # lbu t0, 5(s0)
+93 f2 12 00              # andi t0, t0, 0x01
+63 80 02 00 ~read        # beq t0, zero, read
+83 42 04 00              # lbu t0, 0(s0)
+23 80 54 00              # sb t0, 0(s1)
+93 84 14 00              # addi s1, s1, 1
+13 03 40 00              # addi t1, zero, 0x04
+63 90 62 00 ~read        # bne t0, t1, read
+
+:pass  # 开始扫描一遍
+93 84 0c 00              # addi s1, s9, 0
+93 09 09 00              # addi s3, s2, 0
+93 0b 10 00              # addi s7, zero, 1
+13 0c f0 ff              # addi s8, zero, -1
+
+:next  # 取一个字符，判断它是什么
+03 c5 04 00              # lbu a0, 0(s1)
+93 84 14 00              # addi s1, s1, 1
+13 03 40 00              # addi t1, zero, 0x04
+63 00 65 00 ~end         # beq a0, t1, end
+13 03 a0 00              # addi t1, zero, 0x0a
+63 00 65 00 ~newline     # beq a0, t1, newline
+13 33 15 02              # sltiu t1, a0, 0x21
+63 10 03 00 ~next        # bne t1, zero, next
+13 03 30 02              # addi t1, zero, 0x23
+63 00 65 00 ~comment     # beq a0, t1, comment
+13 03 b0 03              # addi t1, zero, 0x3b
+63 00 65 00 ~comment     # beq a0, t1, comment
+13 03 a0 03              # addi t1, zero, 0x3a
+63 00 65 00 ~define      # beq a0, t1, define
+13 03 e0 07              # addi t1, zero, 0x7e
+63 00 65 00 ~refer       # beq a0, t1, refer
+13 03 05 fd              # addi t1, a0, -0x30
+93 33 a3 00              # sltiu t2, t1, 10
+63 90 03 00 ~digit       # bne t2, zero, digit
+13 63 05 02              # ori t1, a0, 0x20
+13 03 f3 f9              # addi t1, t1, -0x61
+93 33 63 00              # sltiu t2, t1, 6
+63 80 03 00 ~error       # beq t2, zero, error
+13 03 a3 00              # addi t1, t1, 10
+
+:digit  # t1 是 0 到 15 的数值
+63 40 0c 00 ~high        # blt s8, zero, high
+13 1c 4c 00              # slli s8, s8, 4
+33 63 83 01              # or t1, t1, s8
+23 80 69 00              # sb t1, 0(s3)
+93 89 19 00              # addi s3, s3, 1
+13 0c f0 ff              # addi s8, zero, -1
+6f 00 00 00 ~next        # jal zero, next
+
+:high  # 记下高位
+13 0c 03 00              # addi s8, t1, 0
+6f 00 00 00 ~next        # jal zero, next
+
+:newline  # 换行
+93 8b 1b 00              # addi s7, s7, 1
+6f 00 00 00 ~next        # jal zero, next
+
+:comment  # 跳过注释，停在换行或 EOT 上
+03 c5 04 00              # lbu a0, 0(s1)
+13 03 40 00              # addi t1, zero, 0x04
+63 00 65 00 ~next        # beq a0, t1, next
+13 03 a0 00              # addi t1, zero, 0x0a
+63 00 65 00 ~next        # beq a0, t1, next
+13 03 d0 00              # addi t1, zero, 0x0d
+63 00 65 00 ~next        # beq a0, t1, next
+93 84 14 00              # addi s1, s1, 1
+6f 00 00 00 ~comment     # jal zero, comment
+
+:define  # ':名字'，名字代表当前位置
+63 50 0c 00 ~error       # bge s8, zero, error
+ef 00 00 00 ~name        # jal ra, name
+63 10 0b 00 ~next        # bne s6, zero, next
+63 90 06 00 ~error       # bne a3, zero, error
+23 b0 ba 00              # sd a1, 0(s5)
+23 b4 ca 00              # sd a2, 8(s5)
+23 b8 3a 01              # sd s3, 16(s5)
+93 8a 8a 01              # addi s5, s5, 24
+6f 00 00 00 ~next        # jal zero, next
+
+:refer  # '~名字'，让前一条指令指向这个标签
+63 50 0c 00 ~error       # bge s8, zero, error
+ef 00 00 00 ~name        # jal ra, name
+63 00 0b 00 ~next        # beq s6, zero, next
+63 80 06 00 ~error       # beq a3, zero, error
+83 b6 06 01              # ld a3, 16(a3)
+93 82 c9 ff              # addi t0, s3, -4
+63 e0 22 01 ~error       # bltu t0, s2, error
+13 f3 32 00              # andi t1, t0, 3
+63 10 03 00 ~error       # bne t1, zero, error
+03 e5 02 00              # lwu a0, 0(t0)
+b3 85 56 40              # sub a1, a3, t0
+13 73 f5 07              # andi t1, a0, 0x7f
+93 03 30 06              # addi t2, zero, 0x63
+63 00 73 00 ~branch      # beq t1, t2, branch
+93 03 f0 06              # addi t2, zero, 0x6f
+63 00 73 00 ~jump        # beq t1, t2, jump
+93 03 70 01              # addi t2, zero, 0x17
+63 00 73 00 ~upper       # beq t1, t2, upper
+93 03 30 01              # addi t2, zero, 0x13
+63 00 73 00 ~lower       # beq t1, t2, lower
+93 03 30 00              # addi t2, zero, 0x03
+63 00 73 00 ~lower       # beq t1, t2, lower
+93 03 70 06              # addi t2, zero, 0x67
+63 00 73 00 ~lower       # beq t1, t2, lower
+6f 00 00 00 ~error       # jal zero, error
+
+:branch  # B 格式：距离要在 ±4 KiB 以内
+13 f3 35 00              # andi t1, a1, 3
+63 10 03 00 ~error       # bne t1, zero, error
+b7 13 00 00              # lui t2, 0x1
+33 83 75 00              # add t1, a1, t2
+93 93 13 00              # slli t2, t2, 1
+63 70 73 00 ~error       # bgeu t1, t2, error
+13 d3 c5 00              # srli t1, a1, 12
+13 13 f3 01              # slli t1, t1, 31
+33 65 65 00              # or a0, a0, t1
+13 d3 55 00              # srli t1, a1, 5
+13 73 f3 03              # andi t1, t1, 0x3f
+13 13 93 01              # slli t1, t1, 25
+33 65 65 00              # or a0, a0, t1
+13 d3 15 00              # srli t1, a1, 1
+13 73 f3 00              # andi t1, t1, 0x0f
+13 13 83 00              # slli t1, t1, 8
+33 65 65 00              # or a0, a0, t1
+13 d3 b5 00              # srli t1, a1, 11
+13 73 13 00              # andi t1, t1, 1
+13 13 73 00              # slli t1, t1, 7
+33 65 65 00              # or a0, a0, t1
+6f 00 00 00 ~store       # jal zero, store
+
+:jump  # J 格式：距离要在 ±1 MiB 以内
+13 f3 35 00              # andi t1, a1, 3
+63 10 03 00 ~error       # bne t1, zero, error
+b7 03 10 00              # lui t2, 0x100
+33 83 75 00              # add t1, a1, t2
+93 93 13 00              # slli t2, t2, 1
+63 70 73 00 ~error       # bgeu t1, t2, error
+13 d3 45 01              # srli t1, a1, 20
+13 13 f3 01              # slli t1, t1, 31
+33 65 65 00              # or a0, a0, t1
+13 d3 15 00              # srli t1, a1, 1
+13 73 f3 3f              # andi t1, t1, 0x3ff
+13 13 53 01              # slli t1, t1, 21
+33 65 65 00              # or a0, a0, t1
+13 d3 b5 00              # srli t1, a1, 11
+13 73 13 00              # andi t1, t1, 1
+13 13 43 01              # slli t1, t1, 20
+33 65 65 00              # or a0, a0, t1
+b7 f3 0f 00              # lui t2, 0xff
+33 f3 75 00              # and t1, a1, t2
+33 65 65 00              # or a0, a0, t1
+6f 00 00 00 ~store       # jal zero, store
+
+:upper  # U 格式：距离的高 20 位，四舍五入
+b7 13 00 00              # lui t2, 0x1
+93 d3 13 00              # srli t2, t2, 1
+33 83 75 00              # add t1, a1, t2
+13 53 c3 00              # srli t1, t1, 12
+13 13 c3 00              # slli t1, t1, 12
+33 65 65 00              # or a0, a0, t1
+6f 00 00 00 ~store       # jal zero, store
+
+:lower  # I 格式：距离的低 12 位，从前面的 auipc 算起
+13 83 c2 ff              # addi t1, t0, -4
+63 60 23 01 ~error       # bltu t1, s2, error
+03 43 03 00              # lbu t1, 0(t1)
+13 73 f3 07              # andi t1, t1, 0x7f
+93 03 70 01              # addi t2, zero, 0x17
+63 10 73 00 ~error       # bne t1, t2, error
+93 85 45 00              # addi a1, a1, 4
+13 93 45 01              # slli t1, a1, 20
+33 65 65 00              # or a0, a0, t1
+
+:store  # 把填好的指令写回去
+23 a0 a2 00              # sw a0, 0(t0)
+6f 00 00 00 ~next        # jal zero, next
+
+:end  # 一遍扫描结束
+63 50 0c 00 ~error       # bge s8, zero, error
+63 10 0b 00 ~dump        # bne s6, zero, dump
+13 0b 10 00              # addi s6, zero, 1
+6f 00 00 00 ~pass        # jal zero, pass
+
+:name  # 读名字，并在标签表里查找。a1 = 地址，a2 = 长度，a3 = 找到的项或 0
+93 85 04 00              # addi a1, s1, 0
+
+:name.1  # 名字到空白为止
+03 c3 04 00              # lbu t1, 0(s1)
+13 33 13 02              # sltiu t1, t1, 0x21
+63 10 03 00 ~name.2      # bne t1, zero, name.2
+93 84 14 00              # addi s1, s1, 1
+6f 00 00 00 ~name.1      # jal zero, name.1
+
+:name.2  # 开始查表
+33 86 b4 40              # sub a2, s1, a1
+63 00 06 00 ~error       # beq a2, zero, error
+93 06 0a 00              # addi a3, s4, 0
+
+:name.3  # 比较一项
+63 80 56 01 ~name.6      # beq a3, s5, name.6
+03 b3 86 00              # ld t1, 8(a3)
+63 10 c3 00 ~name.5      # bne t1, a2, name.5
+03 b3 06 00              # ld t1, 0(a3)
+93 83 05 00              # addi t2, a1, 0
+
+:name.4  # 逐个字符比较
+63 80 93 00 ~name.7      # beq t2, s1, name.7
+03 4e 03 00              # lbu t3, 0(t1)
+83 ce 03 00              # lbu t4, 0(t2)
+13 03 13 00              # addi t1, t1, 1
+93 83 13 00              # addi t2, t2, 1
+63 00 de 01 ~name.4      # beq t3, t4, name.4
+
+:name.5  # 下一项
+93 86 86 01              # addi a3, a3, 24
+6f 00 00 00 ~name.3      # jal zero, name.3
+
+:name.6  # 没找到
+93 06 00 00              # addi a3, zero, 0
+
+:name.7  # 返回
+67 80 00 00              # jalr zero, 0(ra)
+
+:dump  # 把成品输出成十六进制文本
+93 04 09 00              # addi s1, s2, 0
+
+:dump.1  # 输出一个字节
+63 80 34 01 ~dump.2      # beq s1, s3, dump.2
+83 c5 04 00              # lbu a1, 0(s1)
+13 d5 45 00              # srli a0, a1, 4
+ef 00 00 00 ~puthex      # jal ra, puthex
+13 f5 f5 00              # andi a0, a1, 0x0f
+ef 00 00 00 ~puthex      # jal ra, puthex
+93 84 14 00              # addi s1, s1, 1
+33 83 24 41              # sub t1, s1, s2
+13 73 f3 01              # andi t1, t1, 31
+63 10 03 00 ~dump.1      # bne t1, zero, dump.1
+13 05 a0 00              # addi a0, zero, 0x0a
+ef 00 00 00 ~putc        # jal ra, putc
+6f 00 00 00 ~dump.1      # jal zero, dump.1
+
+:dump.2  # 结束
+13 05 a0 00              # addi a0, zero, 0x0a
+ef 00 00 00 ~putc        # jal ra, putc
+b7 55 00 00              # lui a1, 0x5
+93 85 55 55              # addi a1, a1, 0x555
+
+:off  # 关机，a1 是关机代码
+b7 02 10 00              # lui t0, 0x100
+23 a0 b2 00              # sw a1, 0(t0)
+
+:halt  # 没有关机设备时停在这里
+6f 00 00 00 ~halt        # jal zero, halt
+
+:error  # 输出 '?' 和行号，然后以失败状态关机
+13 05 f0 03              # addi a0, zero, 0x3f
+ef 00 00 00 ~putc        # jal ra, putc
+13 0e 0a 00              # addi t3, s4, 0
+
+:error.1  # 取出最低的一位数字
+13 03 a0 00              # addi t1, zero, 10
+b3 f3 6b 02              # remu t2, s7, t1
+b3 db 6b 02              # divu s7, s7, t1
+93 83 03 03              # addi t2, t2, 0x30
+13 0e fe ff              # addi t3, t3, -1
+23 00 7e 00              # sb t2, 0(t3)
+63 90 0b 00 ~error.1     # bne s7, zero, error.1
+
+:error.2  # 从前往后输出
+03 45 0e 00              # lbu a0, 0(t3)
+ef 00 00 00 ~putc        # jal ra, putc
+13 0e 1e 00              # addi t3, t3, 1
+63 10 4e 01 ~error.2     # bne t3, s4, error.2
+13 05 a0 00              # addi a0, zero, 0x0a
+ef 00 00 00 ~putc        # jal ra, putc
+b7 35 01 00              # lui a1, 0x13
+93 85 35 33              # addi a1, a1, 0x333
+6f 00 00 00 ~off         # jal zero, off
+
+:puthex  # 输出 a0 代表的一个十六进制数字，然后返回
+13 05 05 03              # addi a0, a0, 0x30
+93 32 a5 03              # sltiu t0, a0, 0x3a
+63 90 02 00 ~putc        # bne t0, zero, putc
+13 05 75 02              # addi a0, a0, 0x27
+
+:putc  # 等待并输出 a0，只改动 t0
+83 42 54 00              # lbu t0, 5(s0)
+93 f2 02 02              # andi t0, t0, 0x20
+63 80 02 00 ~putc        # beq t0, zero, putc
+23 00 a4 00              # sb a0, 0(s0)
+67 80 00 00              # jalr zero, 0(ra)

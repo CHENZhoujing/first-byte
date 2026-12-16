@@ -18,12 +18,16 @@ import time
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[2] / "tools"))
+import listing
+from chain import to_bytes
+
 SRC = HERE.parent / "src" / "rv64-qemu-virt"
 SEED_HEX = SRC / "seed.hex0"
 SEED_BIN = SRC / "seed.bin"
 HELLO_HEX = HERE / "hello.hex0"
 
-OWN_SEED = pathlib.Path(sys.argv.pop(1)).resolve() if sys.argv[1:] and not sys.argv[1].startswith("-") else None
+OWN_SEED = pathlib.Path(sys.argv.pop(1)).resolve() if sys.argv[1:] and pathlib.Path(sys.argv[1]).is_file() else None
 SEED = OWN_SEED or SEED_BIN
 
 BASE = 0x80000000           # QEMU 从这里开始执行
@@ -34,19 +38,14 @@ HELLO_TEXT = b"hello, first byte\n"
 TIMEOUT = 20
 
 
-def hex0(text):
-    """独立实现的转换：去掉注释和空白，再转成字节。"""
-    return bytes.fromhex(re.sub(r"[#;][^\r\n]*", " ", text))
-
-
 class Machine:
     """一台运行种子的 QEMU 虚拟机。"""
 
-    def __init__(self, *extra, kernel=SEED):
+    def __init__(self, *extra):
         self.dir = tempfile.TemporaryDirectory(prefix="fb")
         path = os.path.join(self.dir.name, "q")
         self.proc = subprocess.Popen(
-            ["qemu-system-riscv64", "-machine", "virt", "-bios", "none", "-kernel", str(kernel),
+            ["qemu-system-riscv64", "-machine", "virt", "-bios", "none", "-kernel", str(SEED),
              "-display", "none", "-monitor", "none", "-serial", "stdio",
              "-qmp", f"unix:{path},server=on,wait=off", *extra],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -261,11 +260,11 @@ class Behaviour(unittest.TestCase):
             m.expect(b">")
             before = m.registers()
             self.assertEqual(m.memory(before["a1"], 4), bytes.fromhex("d00dfeed"), "a1 应指向设备树")
-            m.send(SPIN.encode() + EOT)
-            m.wait_pc(BASE + STEP)
+            # csrrs t0, mhartid, zero 只有在 M 模式才能执行，否则到不了后面的循环
+            m.send(b"f3 22 40 f1" + SPIN.encode() + EOT)
+            m.wait_pc(BASE + STEP + 4)
             after = m.registers()
             self.assertEqual((after["a0"], after["a1"]), (0, before["a1"]))
-            self.assertRegex(m.monitor("info registers"), r"priv\s+M\b")
 
     def test_other_cores_sleep(self):
         """多核时只有 0 号核心工作，其他核心留在种子里休眠"""
@@ -278,90 +277,21 @@ class Behaviour(unittest.TestCase):
                 self.assertIn(m.registers(cpu)["pc"], range(BASE, BASE + SEED.stat().st_size))
 
 
-# 一行源码：字节、地址、指令、操作数、说明。操作数和说明之间至少隔两个空格。
-LINE = re.compile(r"(?P<data>(?:[0-9a-f]{2} )*[0-9a-f]{2}) +# (?P<address>[0-9a-f]+)  "
-                  r"(?P<name>\S+) +(?:(?P<operands>\S+(?:, \S+)*)  +)?(?P<note>.*)")
-
-# QEMU 会用更短的别名显示一些指令，这里还原成注释里用的基本指令。
-ALIASES = {
-    "mv": lambda d, s: ("addi", d, s, 0),
-    "j": lambda to: ("jal", "zero", to),
-    "jr": lambda s: ("jalr", "zero", (0, s)),
-    "ret": lambda: ("jalr", "zero", (0, "ra")),
-    "beqz": lambda s, to: ("beq", s, "zero", to),
-    "bnez": lambda s, to: ("bne", s, "zero", to),
-    "bltz": lambda s, to: ("blt", s, "zero", to),
-    "bgez": lambda s, to: ("bge", s, "zero", to),
-}
-
-
-def operand(text):
-    """寄存器保持原样，数字变成整数，5(s0) 变成 (5, "s0")。"""
-    if match := re.fullmatch(r"(.+)\((\w+)\)", text):
-        return int(match[1], 0), match[2]
-    try:
-        return int(text, 0)
-    except ValueError:
-        return text
-
-
-def disassemble(code):
-    """让 QEMU 反汇编，返回 {地址: (指令, 操作数...)}，跳转目标换算成从开头算起的地址。"""
-    with tempfile.NamedTemporaryFile(suffix=".bin") as image:
-        image.write(code)
-        image.flush()
-        with Machine("-S", kernel=image.name) as m:
-            text = m.monitor(f"x /{len(code) // 4}i {BASE:#x}")
-    result = {}
-    for line in text.splitlines():
-        fields, _, target = line.partition("#")
-        address, _, name, *rest = fields.split()
-        offset = int(address.rstrip(":"), 16) - BASE
-        operands = [operand(x) for x in rest[0].split(",")] if rest else []
-        if target and name != "auipc":
-            operands[-1] = int(target, 16) - BASE
-        result[offset] = ALIASES[name](*operands) if name in ALIASES else (name, *operands)
-    return result
-
-
 @unittest.skipIf(OWN_SEED, "测试的是你自己的种子")
 class Source(unittest.TestCase):
     """检查仓库里的源文件。"""
 
     def test_source_matches_binary(self):
         """源文件去掉注释、转成字节后，和种子二进制完全一致"""
-        self.assertEqual(hex0(SEED_HEX.read_text()), SEED_BIN.read_bytes())
+        self.assertEqual(to_bytes(SEED_HEX.read_text()), SEED_BIN.read_bytes())
 
     def test_seed_annotations(self):
         """种子的每个字节都有注释，指令和 QEMU 反汇编的结果一致"""
-        self.check_annotations(SEED_HEX)
+        listing.check(self, SEED_HEX)
 
     def test_hello_annotations(self):
         """hello 的每个字节都有注释，指令和 QEMU 反汇编的结果一致"""
-        self.check_annotations(HELLO_HEX)
-
-    def check_annotations(self, path):
-        code = hex0(path.read_text())
-        listing = disassemble(code)
-        offset = 0
-        for number, line in enumerate(path.read_text().splitlines(), 1):
-            if not line or line.startswith("#"):
-                continue
-            where = f"{path.name} 第 {number} 行"
-            match = LINE.fullmatch(line)
-            self.assertTrue(match, f"{where} 缺少注释或格式不对：{line}")
-            self.assertEqual(int(match["address"], 16), offset, f"{where} 的地址不对")
-            self.assertTrue(match["note"], f"{where} 没有说明")
-            data = bytes.fromhex(match["data"])
-            if match["name"] == ".byte":
-                shown = match["note"].strip("「」").replace("\\n", "\n").replace("\\0", "\0")
-                self.assertEqual(shown.encode(), data, f"{where} 的文字和字节不符")
-            else:
-                operands = match["operands"].split(", ") if match["operands"] else []
-                self.assertEqual((match["name"], *map(operand, operands)), listing[offset],
-                                 f"{where} 的注释和指令不符")
-            offset += len(data)
-        self.assertEqual(offset, len(code), "有字节没有注释")
+        listing.check(self, HELLO_HEX)
 
 
 if __name__ == "__main__":
